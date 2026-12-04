@@ -1,0 +1,207 @@
+
+package com.qpay.network;
+
+import com.qpay.maps.QMapsSavedData;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraftforge.network.NetworkEvent;
+import net.minecraftforge.network.PacketDistributor;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Supplier;
+
+public class QMapsActionPacket {
+
+    private static final int CREATE_ROAD = 0;
+    private static final int ADD_INTERSECTION = 1;
+
+    private final int action;
+    private final String roadName;
+    private final boolean oneWay;
+    private final List<BlockPos> points;
+
+    public QMapsActionPacket(
+            int action,
+            String roadName,
+            boolean oneWay,
+            List<BlockPos> points
+    ) {
+        this.action = action;
+        this.roadName = roadName == null ? "" : roadName;
+        this.oneWay = oneWay;
+        this.points = points == null
+                ? new ArrayList<>()
+                : new ArrayList<>(points);
+    }
+
+    public static QMapsActionPacket createRoad(
+            String name,
+            boolean oneWay,
+            List<BlockPos> points
+    ) {
+        return new QMapsActionPacket(
+                CREATE_ROAD,
+                name,
+                oneWay,
+                points
+        );
+    }
+
+    public static QMapsActionPacket addIntersection(
+            BlockPos position
+    ) {
+        return new QMapsActionPacket(
+                ADD_INTERSECTION,
+                "",
+                false,
+                List.of(position)
+        );
+    }
+
+    public static void encode(
+            QMapsActionPacket packet,
+            FriendlyByteBuf buffer
+    ) {
+        buffer.writeVarInt(packet.action);
+        buffer.writeUtf(packet.roadName, 32);
+        buffer.writeBoolean(packet.oneWay);
+        buffer.writeVarInt(packet.points.size());
+
+        for (BlockPos point : packet.points) {
+            buffer.writeBlockPos(point);
+        }
+    }
+
+    public static QMapsActionPacket decode(
+            FriendlyByteBuf buffer
+    ) {
+        int action = buffer.readVarInt();
+        String name = buffer.readUtf(32);
+        boolean oneWay = buffer.readBoolean();
+        int count = buffer.readVarInt();
+
+        if (action < CREATE_ROAD || action > ADD_INTERSECTION) {
+            throw new IllegalArgumentException("Invalid QMaps action");
+        }
+
+        if (count < 1 || count > 12) {
+            throw new IllegalArgumentException("Invalid QMaps point count");
+        }
+
+        if (action == CREATE_ROAD && count < 2) {
+            throw new IllegalArgumentException("Road requires two points");
+        }
+
+        if (action == ADD_INTERSECTION && count != 1) {
+            throw new IllegalArgumentException(
+                    "Intersection requires one point"
+            );
+        }
+
+        List<BlockPos> points = new ArrayList<>();
+
+        for (int i = 0; i < count; i++) {
+            points.add(buffer.readBlockPos());
+        }
+
+        return new QMapsActionPacket(
+                action,
+                name,
+                oneWay,
+                points
+        );
+    }
+
+    public static void handle(
+            QMapsActionPacket packet,
+            Supplier<NetworkEvent.Context> contextSupplier
+    ) {
+        NetworkEvent.Context context = contextSupplier.get();
+
+        context.enqueueWork(() -> {
+            ServerPlayer player = context.getSender();
+
+            if (player == null || !player.getAbilities().instabuild) {
+                return;
+            }
+
+            ServerLevel level = player.getLevel();
+
+            if (level.dimension() != Level.OVERWORLD) {
+                return;
+            }
+
+            List<BlockPos> surfacePoints = new ArrayList<>();
+
+            for (BlockPos point : packet.points) {
+                BlockPos check = new BlockPos(
+                        point.getX(),
+                        level.getMinBuildHeight(),
+                        point.getZ()
+                );
+
+                if (!level.getWorldBorder().isWithinBounds(point)
+                        || !level.hasChunkAt(check)) {
+                    player.sendSystemMessage(
+                            net.minecraft.network.chat.Component.literal(
+                                    "QMaps: участок не загружен"
+                            )
+                    );
+                    return;
+                }
+
+                int y = level.getHeight(
+                        Heightmap.Types.WORLD_SURFACE,
+                        point.getX(),
+                        point.getZ()
+                ) - 1;
+
+                surfacePoints.add(new BlockPos(
+                        point.getX(),
+                        y,
+                        point.getZ()
+                ));
+            }
+
+            QMapsSavedData data = QMapsSavedData.get(level);
+
+            if (packet.action == CREATE_ROAD) {
+                QMapsSavedData.Road road = data.addRoad(
+                        packet.roadName,
+                        surfacePoints,
+                        packet.oneWay,
+                        player.getUUID()
+                );
+
+                if (road == null) {
+                    return;
+                }
+
+                player.sendSystemMessage(
+                        net.minecraft.network.chat.Component.literal(
+                                "QMaps: дорога «" + road.getName()
+                                        + "» сохранена"
+                        )
+                );
+
+            } else if (packet.action == ADD_INTERSECTION) {
+                data.addIntersection(surfacePoints.get(0));
+            }
+
+            QPayNetwork.CHANNEL.send(
+                    PacketDistributor.ALL.noArg(),
+                    new QMapsDataSyncPacket(
+                            data.getRoads(),
+                            data.getIntersections()
+                    )
+            );
+        });
+
+        context.setPacketHandled(true);
+    }
+}
