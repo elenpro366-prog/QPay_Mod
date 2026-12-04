@@ -72,6 +72,30 @@ public class QPayNetwork {
                 KarwaSyncPacket::decode,
                 KarwaSyncPacket::handle
         );
+
+        CHANNEL.registerMessage(
+                packetId++,
+                QMapsActionPacket.class,
+                QMapsActionPacket::encode,
+                QMapsActionPacket::decode,
+                QMapsActionPacket::handle
+        );
+
+        CHANNEL.registerMessage(
+                packetId++,
+                QMapsDataSyncPacket.class,
+                QMapsDataSyncPacket::encode,
+                QMapsDataSyncPacket::decode,
+                QMapsDataSyncPacket::handle
+        );
+
+        CHANNEL.registerMessage(
+                packetId++,
+                QMapsSyncRequestPacket.class,
+                QMapsSyncRequestPacket::encode,
+                QMapsSyncRequestPacket::decode,
+                QMapsSyncRequestPacket::handle
+        );
     }
 
     public static void sendBankData(
@@ -128,6 +152,18 @@ public class QPayNetwork {
         );
     }
 
+    public static void sendQMapsAction(QMapsActionPacket packet) {
+        CHANNEL.sendToServer(packet);
+    }
+
+    public static void requestQMapsSync() {
+        CHANNEL.sendToServer(new QMapsSyncRequestPacket());
+    }
+
+    public static void sendKarwaAction(KarwaActionPacket packet) {
+        CHANNEL.sendToServer(packet);
+    }
+
     public static List<String> formatTransactions(
             BankSavedData.BankAccount account
     ) {
@@ -158,10 +194,6 @@ public class QPayNetwork {
         return result;
     }
 
-    /**
-     * Отправляет игроку список ожидающих заказов и его собственные поездки.
-     * Всем остальным игрокам отправляются только ожидающие заказы и их личные поездки.
-     */
     public static void syncKarwa(ServerPlayer sourcePlayer) {
         KarwaSavedData data = KarwaSavedData.get(sourcePlayer);
 

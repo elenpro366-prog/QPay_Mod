@@ -1,4 +1,3 @@
-
 package com.qpay.network;
 
 import com.qpay.client.ClientQMapsData;
@@ -26,13 +25,18 @@ public class QMapsDataSyncPacket {
 
         for (QMapsSavedData.Road road : roads) {
             this.roads.add(new ClientQMapsData.RoadView(
+                    road.getId(),
                     road.getName(),
                     road.getPoints(),
                     road.isOneWay()
             ));
         }
 
-        this.intersections = new ArrayList<>(intersections);
+        this.intersections = new ArrayList<>();
+
+        for (BlockPos point : intersections) {
+            this.intersections.add(point.immutable());
+        }
     }
 
     private QMapsDataSyncPacket(
@@ -51,6 +55,7 @@ public class QMapsDataSyncPacket {
         buffer.writeVarInt(packet.roads.size());
 
         for (ClientQMapsData.RoadView road : packet.roads) {
+            buffer.writeLong(road.getId());
             buffer.writeUtf(road.getName(), 32);
             buffer.writeBoolean(road.isOneWay());
             buffer.writeVarInt(road.getPoints().size());
@@ -79,6 +84,12 @@ public class QMapsDataSyncPacket {
         List<ClientQMapsData.RoadView> roads = new ArrayList<>();
 
         for (int i = 0; i < roadCount; i++) {
+            long roadId = buffer.readLong();
+
+            if (roadId <= 0L) {
+                throw new IllegalArgumentException("Invalid road ID");
+            }
+
             String name = buffer.readUtf(32);
             boolean oneWay = buffer.readBoolean();
 
@@ -95,6 +106,7 @@ public class QMapsDataSyncPacket {
             }
 
             roads.add(new ClientQMapsData.RoadView(
+                    roadId,
                     name,
                     points,
                     oneWay

@@ -1,4 +1,3 @@
-
 package com.qpay.karwa;
 
 import com.qpay.bank.BankSavedData;
@@ -203,7 +202,7 @@ public class KarwaSavedData extends SavedData {
             return false;
         }
 
-        BankSavedData bankData = BankSavedData.get(driver.serverLevel());
+        BankSavedData bankData = BankSavedData.get(driver.getLevel());
 
         bankData.getOrCreateAccount(
                 order.passengerId,
@@ -221,7 +220,7 @@ public class KarwaSavedData extends SavedData {
                 order.passengerId,
                 -order.fare,
                 "Karwa: поездка #" + order.id,
-                driver.serverLevel().getGameTime()
+                driver.getLevel().getGameTime()
         );
 
         if (!charged) {

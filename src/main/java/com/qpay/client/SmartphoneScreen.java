@@ -1,4 +1,3 @@
-
 package com.qpay.client;
 
 import com.mojang.blaze3d.platform.NativeImage;
@@ -11,7 +10,7 @@ import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.level.Heightmap;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.Level;
 
 import java.util.List;

@@ -1,4 +1,3 @@
-
 package com.qpay.client;
 
 import net.minecraft.core.BlockPos;
@@ -40,15 +39,18 @@ public class ClientQMapsData {
 
     public static class RoadView {
 
+        private final long id;
         private final String name;
         private final List<BlockPos> points;
         private final boolean oneWay;
 
         public RoadView(
+                long id,
                 String name,
                 List<BlockPos> points,
                 boolean oneWay
         ) {
+            this.id = id;
             this.name = name;
             this.points = new ArrayList<>();
 
@@ -57,6 +59,10 @@ public class ClientQMapsData {
             }
 
             this.oneWay = oneWay;
+        }
+
+        public long getId() {
+            return id;
         }
 
         public String getName() {
