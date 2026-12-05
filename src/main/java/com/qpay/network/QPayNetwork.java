@@ -1,3 +1,4 @@
+
 package com.qpay.network;
 
 import com.qpay.QPayMod;
@@ -7,11 +8,13 @@ import com.qpay.karwa.KarwaSavedData;
 import com.qpay.karwa.KarwaSavedData.KarwaOrder;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.Level;
 import net.minecraftforge.network.NetworkRegistry;
 import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.network.simple.SimpleChannel;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -194,28 +197,49 @@ public class QPayNetwork {
     }
 
     /**
-     * Синхронизирует доступные заказы и личные заказы
-     * каждому игроку в Верхнем мире.
+     * Синхронизирует заказы Karwa со всеми игроками
+     * в Верхнем мире.
+     *
+     * Новые заказы отправляются первыми.
      */
     public static void syncKarwa(ServerPlayer sourcePlayer) {
+        if (sourcePlayer == null
+                || sourcePlayer.getServer() == null) {
+            return;
+        }
+
         KarwaSavedData data = KarwaSavedData.get(sourcePlayer);
 
         for (ServerPlayer targetPlayer :
-                sourcePlayer.getServer().getPlayerList().getPlayers()) {
+                sourcePlayer.getServer()
+                        .getPlayerList()
+                        .getPlayers()) {
 
-            if (!targetPlayer.level.dimension().equals(
-                    net.minecraft.world.level.Level.OVERWORLD
-            )) {
+            if (!targetPlayer.level.dimension().equals(Level.OVERWORLD)) {
                 continue;
             }
 
-            Map<Long, KarwaOrder> visibleOrders = new LinkedHashMap<>();
+            Map<Long, KarwaOrder> visibleOrders =
+                    new LinkedHashMap<>();
 
-            for (KarwaOrder order :
-                    data.getWaitingOrdersForDriver(targetPlayer.getUUID())) {
+            List<KarwaOrder> waitingOrders =
+                    new ArrayList<>(
+                            data.getWaitingOrdersForDriver(
+                                    targetPlayer.getUUID()
+                            )
+                    );
+
+            // Самые новые заказы отображаются первыми.
+            waitingOrders.sort(
+                    Comparator.comparingLong(KarwaOrder::getId)
+                            .reversed()
+            );
+
+            for (KarwaOrder order : waitingOrders) {
                 visibleOrders.put(order.getId(), order);
             }
 
+            // Личные заказы пассажира или водителя.
             for (KarwaOrder order :
                     data.getOrdersForPlayer(targetPlayer.getUUID())) {
                 visibleOrders.put(order.getId(), order);
