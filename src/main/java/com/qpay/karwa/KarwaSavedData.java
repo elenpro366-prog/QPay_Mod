@@ -1,6 +1,9 @@
 package com.qpay.karwa;
 
 import com.qpay.bank.BankSavedData;
+import com.qpay.client.ClientQMapsData;
+import com.qpay.client.QMapsRoutePlanner;
+import com.qpay.maps.QMapsSavedData;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.server.level.ServerPlayer;
@@ -8,17 +11,14 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.saveddata.SavedData;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
-/**
- * Серверное хранилище Karwa.
- *
- * Содержит заказы такси и номера автомобилей водителей.
- * Данные сохраняются в Overworld и переживают перезапуск мира.
- */
 public class KarwaSavedData extends SavedData {
 
     private static final String DATA_NAME = "qpay_karwa";
@@ -55,8 +55,12 @@ public class KarwaSavedData extends SavedData {
             try {
                 KarwaOrder order = KarwaOrder.load(orderTag);
                 data.orders.put(order.id, order);
+                data.nextOrderId = Math.max(
+                        data.nextOrderId,
+                        order.id + 1L
+                );
             } catch (Exception ignored) {
-                // Повреждённая запись не должна мешать загрузке остальных.
+                // Повреждённая запись не мешает загрузке остальных заказов.
             }
         }
 
@@ -109,13 +113,14 @@ public class KarwaSavedData extends SavedData {
     }
 
     /**
-     * Создаёт заказ. Деньги на этом этапе не списываются.
+     * Создаёт заказ от текущего положения пассажира
+     * до выбранной точки назначения.
+     *
+     * Маршрут рассчитывается по дорогам QMaps.
+     * На этом этапе деньги не списываются.
      */
     public synchronized KarwaOrder createOrder(
             ServerPlayer passenger,
-            double pickupX,
-            double pickupY,
-            double pickupZ,
             double destinationX,
             double destinationY,
             double destinationZ
@@ -124,10 +129,9 @@ public class KarwaSavedData extends SavedData {
             return null;
         }
 
-        if (!isValidPosition(
-                pickupX, pickupY, pickupZ,
-                destinationX, destinationY, destinationZ
-        )) {
+        if (!Double.isFinite(destinationX)
+                || !Double.isFinite(destinationY)
+                || !Double.isFinite(destinationZ)) {
             return null;
         }
 
@@ -135,17 +139,47 @@ public class KarwaSavedData extends SavedData {
             return null;
         }
 
-        double distance = distance(
-                pickupX, pickupY, pickupZ,
-                destinationX, destinationY, destinationZ
+        double pickupX = passenger.getX();
+        double pickupY = passenger.getY();
+        double pickupZ = passenger.getZ();
+
+        QMapsSavedData maps = QMapsSavedData.get(
+                passenger.getLevel()
         );
 
-        if (distance < 1.0D || distance > 100000.0D) {
+        List<ClientQMapsData.RoadView> routeRoads = new ArrayList<>();
+
+        for (QMapsSavedData.Road road : maps.getRoads()) {
+            routeRoads.add(new ClientQMapsData.RoadView(
+                    road.getId(),
+                    road.getName(),
+                    road.getPoints(),
+                    road.isOneWay()
+            ));
+        }
+
+        QMapsRoutePlanner.Route route = QMapsRoutePlanner.findRoute(
+                routeRoads,
+                maps.getIntersections(),
+                pickupX,
+                pickupZ,
+                destinationX,
+                destinationZ
+        );
+
+        if (route == null) {
             return null;
         }
 
-        long fare = calculateFare(distance);
+        double routeDistance = route.getDistance();
 
+        if (!Double.isFinite(routeDistance)
+                || routeDistance < 1.0D
+                || routeDistance > 100000.0D) {
+            return null;
+        }
+
+        long fare = calculateFare(routeDistance);
         long id = nextOrderId++;
 
         KarwaOrder order = new KarwaOrder(
@@ -158,7 +192,7 @@ public class KarwaSavedData extends SavedData {
                 destinationX,
                 destinationY,
                 destinationZ,
-                distance,
+                routeDistance,
                 fare
         );
 
@@ -170,9 +204,7 @@ public class KarwaSavedData extends SavedData {
 
     /**
      * Водитель принимает заказ.
-     *
-     * Именно здесь происходит списание денег.
-     * Повторное принятие одного заказа невозможно.
+     * Списание средств происходит только здесь.
      */
     public synchronized boolean acceptOrder(
             ServerPlayer driver,
@@ -192,6 +224,10 @@ public class KarwaSavedData extends SavedData {
             return false;
         }
 
+        if (order.declinedBy.contains(driver.getUUID())) {
+            return false;
+        }
+
         if (hasActiveDriverOrder(driver.getUUID())) {
             return false;
         }
@@ -202,7 +238,9 @@ public class KarwaSavedData extends SavedData {
             return false;
         }
 
-        BankSavedData bankData = BankSavedData.get(driver.getLevel());
+        BankSavedData bankData = BankSavedData.get(
+                driver.getLevel()
+        );
 
         bankData.getOrCreateAccount(
                 order.passengerId,
@@ -232,16 +270,103 @@ public class KarwaSavedData extends SavedData {
         order.driverPlate = plate;
         order.status = OrderStatus.ACCEPTED;
 
+        order.driverX = driver.getX();
+        order.driverY = driver.getY();
+        order.driverZ = driver.getZ();
+        order.hasDriverPosition = true;
+
         setDirty();
 
         return true;
     }
 
     /**
+     * Водитель скрывает заказ из своего списка.
+     * Для остальных водителей заказ остаётся доступным.
+     */
+    public synchronized boolean declineOrder(
+            ServerPlayer driver,
+            long orderId
+    ) {
+        if (!isOverworld(driver)) {
+            return false;
+        }
+
+        KarwaOrder order = orders.get(orderId);
+
+        if (order == null || !order.isWaiting()) {
+            return false;
+        }
+
+        if (order.passengerId.equals(driver.getUUID())) {
+            return false;
+        }
+
+        if (hasActiveDriverOrder(driver.getUUID())) {
+            return false;
+        }
+
+        String plate = driverPlates.get(driver.getUUID());
+
+        if (plate == null || plate.isBlank()) {
+            return false;
+        }
+
+        boolean added = order.declinedBy.add(driver.getUUID());
+
+        if (added) {
+            setDirty();
+        }
+
+        return true;
+    }
+
+    /**
+     * Обновляет координаты активного водителя.
+     * Возвращает true, если координаты заметно изменились.
+     */
+    public synchronized boolean updateDriverPosition(
+            ServerPlayer driver
+    ) {
+        if (!isOverworld(driver)) {
+            return false;
+        }
+
+        for (KarwaOrder order : orders.values()) {
+            if (!driver.getUUID().equals(order.driverId)
+                    || !order.isActive()) {
+                continue;
+            }
+
+            double x = driver.getX();
+            double y = driver.getY();
+            double z = driver.getZ();
+
+            if (!order.hasDriverPosition
+                    || Math.abs(order.driverX - x) >= 0.5D
+                    || Math.abs(order.driverY - y) >= 0.5D
+                    || Math.abs(order.driverZ - z) >= 0.5D) {
+
+                order.driverX = x;
+                order.driverY = y;
+                order.driverZ = z;
+                order.hasDriverPosition = true;
+
+                setDirty();
+                return true;
+            }
+
+            return false;
+        }
+
+        return false;
+    }
+
+    /**
      * Меняет статус заказа.
      *
-     * Используется для этапов поездки:
-     * ACCEPTED -> PICKUP -> IN_RIDE -> COMPLETED.
+     * Пассажир может отменить заказ до начала поездки.
+     * Водитель управляет этапами поездки.
      */
     public synchronized boolean updateOrderStatus(
             ServerPlayer player,
@@ -269,20 +394,24 @@ public class KarwaSavedData extends SavedData {
         if (newStatus == OrderStatus.PICKUP
                 || newStatus == OrderStatus.IN_RIDE
                 || newStatus == OrderStatus.COMPLETED) {
-
             if (!isDriver) {
                 return false;
             }
         }
 
         if (newStatus == OrderStatus.CANCELLED) {
-            if (order.status != OrderStatus.WAITING
-                    && order.status != OrderStatus.ACCEPTED) {
+            if (!isPassenger && !isDriver) {
                 return false;
             }
 
-            // После принятия заказа оплата уже списана.
-            // Автоматический возврат здесь намеренно не выполняется.
+            if (order.status != OrderStatus.WAITING
+                    && order.status != OrderStatus.ACCEPTED
+                    && order.status != OrderStatus.PICKUP) {
+                return false;
+            }
+
+            // Автоматический возврат после принятия заказа
+            // пока не выполняется.
         }
 
         if (!isValidTransition(order.status, newStatus)) {
@@ -329,6 +458,10 @@ public class KarwaSavedData extends SavedData {
             return false;
         }
 
+        if (hasActiveDriverOrder(player.getUUID())) {
+            return false;
+        }
+
         String normalized = plate.trim().toUpperCase();
 
         if (normalized.length() < 2 || normalized.length() > 12) {
@@ -362,10 +495,34 @@ public class KarwaSavedData extends SavedData {
             }
         }
 
+        result.sort(Comparator.comparingLong(KarwaOrder::getId));
         return result;
     }
 
-    public synchronized List<KarwaOrder> getOrdersForPlayer(UUID playerId) {
+    public synchronized List<KarwaOrder> getWaitingOrdersForDriver(
+            UUID driverId
+    ) {
+        List<KarwaOrder> result = new ArrayList<>();
+
+        if (hasActiveDriverOrder(driverId)) {
+            return result;
+        }
+
+        for (KarwaOrder order : orders.values()) {
+            if (order.isWaiting()
+                    && !order.passengerId.equals(driverId)
+                    && !order.declinedBy.contains(driverId)) {
+                result.add(order);
+            }
+        }
+
+        result.sort(Comparator.comparingLong(KarwaOrder::getId));
+        return result;
+    }
+
+    public synchronized List<KarwaOrder> getOrdersForPlayer(
+            UUID playerId
+    ) {
         List<KarwaOrder> result = new ArrayList<>();
 
         for (KarwaOrder order : orders.values()) {
@@ -376,6 +533,7 @@ public class KarwaSavedData extends SavedData {
             }
         }
 
+        result.sort(Comparator.comparingLong(KarwaOrder::getId).reversed());
         return result;
     }
 
@@ -403,37 +561,6 @@ public class KarwaSavedData extends SavedData {
 
     private static boolean isOverworld(ServerPlayer player) {
         return player.level.dimension().equals(Level.OVERWORLD);
-    }
-
-    private static boolean isValidPosition(
-            double pickupX,
-            double pickupY,
-            double pickupZ,
-            double destinationX,
-            double destinationY,
-            double destinationZ
-    ) {
-        return Double.isFinite(pickupX)
-                && Double.isFinite(pickupY)
-                && Double.isFinite(pickupZ)
-                && Double.isFinite(destinationX)
-                && Double.isFinite(destinationY)
-                && Double.isFinite(destinationZ);
-    }
-
-    private static double distance(
-            double x1,
-            double y1,
-            double z1,
-            double x2,
-            double y2,
-            double z2
-    ) {
-        double dx = x2 - x1;
-        double dy = y2 - y1;
-        double dz = z2 - z1;
-
-        return Math.sqrt(dx * dx + dy * dy + dz * dz);
     }
 
     public static long calculateFare(double distance) {
@@ -474,6 +601,13 @@ public class KarwaSavedData extends SavedData {
 
         private OrderStatus status = OrderStatus.WAITING;
 
+        private final Set<UUID> declinedBy = new HashSet<>();
+
+        private double driverX;
+        private double driverY;
+        private double driverZ;
+        private boolean hasDriverPosition;
+
         public KarwaOrder(
                 long id,
                 UUID passengerId,
@@ -490,12 +624,15 @@ public class KarwaSavedData extends SavedData {
             this.id = id;
             this.passengerId = passengerId;
             this.passengerName = passengerName;
+
             this.pickupX = pickupX;
             this.pickupY = pickupY;
             this.pickupZ = pickupZ;
+
             this.destinationX = destinationX;
             this.destinationY = destinationY;
             this.destinationZ = destinationZ;
+
             this.distance = distance;
             this.fare = fare;
         }
@@ -538,6 +675,21 @@ public class KarwaSavedData extends SavedData {
             tag.putLong("Fare", fare);
             tag.putString("Status", status.name());
 
+            ListTag declinedList = new ListTag();
+
+            for (UUID playerId : declinedBy) {
+                CompoundTag declinedTag = new CompoundTag();
+                declinedTag.putUUID("Player", playerId);
+                declinedList.add(declinedTag);
+            }
+
+            tag.put("DeclinedBy", declinedList);
+
+            tag.putDouble("DriverX", driverX);
+            tag.putDouble("DriverY", driverY);
+            tag.putDouble("DriverZ", driverZ);
+            tag.putBoolean("HasDriverPosition", hasDriverPosition);
+
             return tag;
         }
 
@@ -570,6 +722,24 @@ public class KarwaSavedData extends SavedData {
             } catch (IllegalArgumentException ignored) {
                 order.status = OrderStatus.CANCELLED;
             }
+
+            ListTag declinedList = tag.getList("DeclinedBy", 10);
+
+            for (int i = 0; i < declinedList.size(); i++) {
+                CompoundTag declinedTag = declinedList.getCompound(i);
+
+                if (declinedTag.hasUUID("Player")) {
+                    order.declinedBy.add(
+                            declinedTag.getUUID("Player")
+                    );
+                }
+            }
+
+            order.driverX = tag.getDouble("DriverX");
+            order.driverY = tag.getDouble("DriverY");
+            order.driverZ = tag.getDouble("DriverZ");
+            order.hasDriverPosition =
+                    tag.getBoolean("HasDriverPosition");
 
             return order;
         }
@@ -632,6 +802,22 @@ public class KarwaSavedData extends SavedData {
 
         public OrderStatus getStatus() {
             return status;
+        }
+
+        public double getDriverX() {
+            return driverX;
+        }
+
+        public double getDriverY() {
+            return driverY;
+        }
+
+        public double getDriverZ() {
+            return driverZ;
+        }
+
+        public boolean hasDriverPosition() {
+            return hasDriverPosition;
         }
     }
 }

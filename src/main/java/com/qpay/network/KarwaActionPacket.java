@@ -1,8 +1,6 @@
-
 package com.qpay.network;
 
 import com.qpay.karwa.KarwaSavedData;
-import com.qpay.karwa.KarwaSavedData.KarwaOrder;
 import com.qpay.karwa.KarwaSavedData.OrderStatus;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.network.FriendlyByteBuf;
@@ -14,6 +12,7 @@ public class KarwaActionPacket {
 
     public static final String CREATE_ORDER = "create_order";
     public static final String ACCEPT_ORDER = "accept_order";
+    public static final String DECLINE_ORDER = "decline_order";
     public static final String CANCEL_ORDER = "cancel_order";
     public static final String UPDATE_STATUS = "update_status";
     public static final String SET_PLATE = "set_plate";
@@ -110,9 +109,6 @@ public class KarwaActionPacket {
                 case CREATE_ORDER:
                     data.createOrder(
                             player,
-                            packet.pickupX,
-                            packet.pickupY,
-                            packet.pickupZ,
                             packet.destinationX,
                             packet.destinationY,
                             packet.destinationZ
@@ -121,6 +117,10 @@ public class KarwaActionPacket {
 
                 case ACCEPT_ORDER:
                     data.acceptOrder(player, packet.orderId);
+                    break;
+
+                case DECLINE_ORDER:
+                    data.declineOrder(player, packet.orderId);
                     break;
 
                 case CANCEL_ORDER:
@@ -161,9 +161,6 @@ public class KarwaActionPacket {
     }
 
     public static KarwaActionPacket createOrder(
-            double pickupX,
-            double pickupY,
-            double pickupZ,
             double destinationX,
             double destinationY,
             double destinationZ
@@ -171,9 +168,9 @@ public class KarwaActionPacket {
         return new KarwaActionPacket(
                 CREATE_ORDER,
                 0L,
-                pickupX,
-                pickupY,
-                pickupZ,
+                0.0D,
+                0.0D,
+                0.0D,
                 destinationX,
                 destinationY,
                 destinationZ,
@@ -183,6 +180,10 @@ public class KarwaActionPacket {
 
     public static KarwaActionPacket acceptOrder(long orderId) {
         return simple(ACCEPT_ORDER, orderId, "");
+    }
+
+    public static KarwaActionPacket declineOrder(long orderId) {
+        return simple(DECLINE_ORDER, orderId, "");
     }
 
     public static KarwaActionPacket cancelOrder(long orderId) {
@@ -208,8 +209,8 @@ public class KarwaActionPacket {
         return new KarwaActionPacket(
                 action,
                 orderId,
-                0, 0, 0,
-                0, 0, 0,
+                0.0D, 0.0D, 0.0D,
+                0.0D, 0.0D, 0.0D,
                 value
         );
     }

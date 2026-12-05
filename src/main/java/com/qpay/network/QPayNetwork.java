@@ -1,4 +1,3 @@
-
 package com.qpay.network;
 
 import com.qpay.QPayMod;
@@ -194,10 +193,12 @@ public class QPayNetwork {
         return result;
     }
 
+    /**
+     * Синхронизирует доступные заказы и личные заказы
+     * каждому игроку в Верхнем мире.
+     */
     public static void syncKarwa(ServerPlayer sourcePlayer) {
         KarwaSavedData data = KarwaSavedData.get(sourcePlayer);
-
-        List<KarwaOrder> waitingOrders = data.getWaitingOrders();
 
         for (ServerPlayer targetPlayer :
                 sourcePlayer.getServer().getPlayerList().getPlayers()) {
@@ -210,7 +211,8 @@ public class QPayNetwork {
 
             Map<Long, KarwaOrder> visibleOrders = new LinkedHashMap<>();
 
-            for (KarwaOrder order : waitingOrders) {
+            for (KarwaOrder order :
+                    data.getWaitingOrdersForDriver(targetPlayer.getUUID())) {
                 visibleOrders.put(order.getId(), order);
             }
 
@@ -224,6 +226,7 @@ public class QPayNetwork {
             for (KarwaOrder order : visibleOrders.values()) {
                 views.add(new KarwaOrderView(
                         order.getId(),
+
                         order.getPassengerName(),
                         order.getDriverName(),
                         order.getDriverPlate(),
@@ -239,7 +242,12 @@ public class QPayNetwork {
                         order.getDistance(),
                         order.getFare(),
 
-                        order.getStatus().name()
+                        order.getStatus().name(),
+
+                        order.getDriverX(),
+                        order.getDriverY(),
+                        order.getDriverZ(),
+                        order.hasDriverPosition()
                 ));
             }
 

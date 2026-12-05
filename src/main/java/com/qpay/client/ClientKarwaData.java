@@ -1,4 +1,3 @@
-
 package com.qpay.client;
 
 import java.util.ArrayList;
@@ -55,6 +54,11 @@ public class ClientKarwaData {
 
         public final String status;
 
+        public final double driverX;
+        public final double driverY;
+        public final double driverZ;
+        public final boolean hasDriverPosition;
+
         public KarwaOrderView(
                 long id,
                 String passengerName,
@@ -68,21 +72,35 @@ public class ClientKarwaData {
                 double destinationZ,
                 double distance,
                 long fare,
-                String status
+                String status,
+                double driverX,
+                double driverY,
+                double driverZ,
+                boolean hasDriverPosition
         ) {
             this.id = id;
+
             this.passengerName = passengerName;
             this.driverName = driverName;
             this.driverPlate = driverPlate;
+
             this.pickupX = pickupX;
             this.pickupY = pickupY;
             this.pickupZ = pickupZ;
+
             this.destinationX = destinationX;
             this.destinationY = destinationY;
             this.destinationZ = destinationZ;
+
             this.distance = distance;
             this.fare = fare;
+
             this.status = status;
+
+            this.driverX = driverX;
+            this.driverY = driverY;
+            this.driverZ = driverZ;
+            this.hasDriverPosition = hasDriverPosition;
         }
     }
 }
