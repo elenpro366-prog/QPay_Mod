@@ -1,3 +1,4 @@
+
 package com.qpay.network;
 
 import com.qpay.karwa.KarwaSavedData;
@@ -11,6 +12,7 @@ import java.util.function.Supplier;
 public class KarwaActionPacket {
 
     public static final String CREATE_ORDER = "create_order";
+    public static final String CREATE_ORDER_AT = "create_order_at";
     public static final String ACCEPT_ORDER = "accept_order";
     public static final String DECLINE_ORDER = "decline_order";
     public static final String CANCEL_ORDER = "cancel_order";
@@ -120,6 +122,16 @@ public class KarwaActionPacket {
                     );
                     break;
 
+                case CREATE_ORDER_AT:
+                    data.createOrderAt(
+                            player,
+                            packet.pickupX,
+                            packet.pickupZ,
+                            packet.destinationX,
+                            packet.destinationZ
+                    );
+                    break;
+
                 case ACCEPT_ORDER:
                     data.acceptOrder(player, packet.orderId);
                     break;
@@ -169,6 +181,10 @@ public class KarwaActionPacket {
         return simple(REQUEST_SYNC, 0L, "");
     }
 
+    /**
+     * Старый способ создания заказа:
+     * точка посадки определяется положением пассажира.
+     */
     public static KarwaActionPacket createOrder(
             double destinationX,
             double destinationY,
@@ -182,6 +198,29 @@ public class KarwaActionPacket {
                 0.0D,
                 destinationX,
                 destinationY,
+                destinationZ,
+                ""
+        );
+    }
+
+    /**
+     * Новый способ:
+     * обе точки выбираются пассажиром на карте.
+     */
+    public static KarwaActionPacket createOrderAt(
+            double pickupX,
+            double pickupZ,
+            double destinationX,
+            double destinationZ
+    ) {
+        return new KarwaActionPacket(
+                CREATE_ORDER_AT,
+                0L,
+                pickupX,
+                0.0D,
+                pickupZ,
+                destinationX,
+                0.0D,
                 destinationZ,
                 ""
         );

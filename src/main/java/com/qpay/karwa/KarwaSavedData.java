@@ -1,13 +1,16 @@
+
 package com.qpay.karwa;
 
 import com.qpay.bank.BankSavedData;
 import com.qpay.client.ClientQMapsData;
 import com.qpay.client.QMapsRoutePlanner;
 import com.qpay.maps.QMapsSavedData;
+import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.saveddata.SavedData;
 
 import java.util.ArrayList;
@@ -54,7 +57,11 @@ public class KarwaSavedData extends SavedData {
 
             try {
                 KarwaOrder order = KarwaOrder.load(orderTag);
-                data.orders.put(order.id, order);
+
+                if (order.isActive()) {
+                    data.orders.put(order.id, order);
+                }
+
                 data.nextOrderId = Math.max(
                         data.nextOrderId,
                         order.id + 1L
@@ -113,14 +120,87 @@ public class KarwaSavedData extends SavedData {
     }
 
     /**
-     * Создаёт заказ от текущего положения пассажира
-     * до выбранной точки назначения.
-     *
-     * Маршрут рассчитывается по дорогам QMaps.
-     * На этом этапе деньги не списываются.
+     * Старый способ создания заказа.
+     * Точка посадки берётся из положения игрока.
      */
     public synchronized KarwaOrder createOrder(
             ServerPlayer passenger,
+            double destinationX,
+            double destinationY,
+            double destinationZ
+    ) {
+        if (passenger == null) {
+            return null;
+        }
+
+        return createOrderInternal(
+                passenger,
+                passenger.getX(),
+                passenger.getY(),
+                passenger.getZ(),
+                destinationX,
+                destinationY,
+                destinationZ
+        );
+    }
+
+    /**
+     * Создание заказа с выбранными пассажиром точками
+     * посадки и высадки.
+     *
+     * Высота обеих точек определяется сервером по поверхности мира.
+     */
+    public synchronized KarwaOrder createOrderAt(
+            ServerPlayer passenger,
+            double pickupX,
+            double pickupZ,
+            double destinationX,
+            double destinationZ
+    ) {
+        if (passenger == null || !isOverworld(passenger)) {
+            return null;
+        }
+
+        if (!isValidCoordinate(pickupX)
+                || !isValidCoordinate(pickupZ)
+                || !isValidCoordinate(destinationX)
+                || !isValidCoordinate(destinationZ)) {
+            return null;
+        }
+
+        int pickupBlockX = (int) Math.floor(pickupX);
+        int pickupBlockZ = (int) Math.floor(pickupZ);
+        int destinationBlockX = (int) Math.floor(destinationX);
+        int destinationBlockZ = (int) Math.floor(destinationZ);
+
+        int pickupY = passenger.level.getHeight(
+                Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
+                pickupBlockX,
+                pickupBlockZ
+        );
+
+        int destinationY = passenger.level.getHeight(
+                Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
+                destinationBlockX,
+                destinationBlockZ
+        );
+
+        return createOrderInternal(
+                passenger,
+                pickupX,
+                pickupY,
+                pickupZ,
+                destinationX,
+                destinationY,
+                destinationZ
+        );
+    }
+
+    private synchronized KarwaOrder createOrderInternal(
+            ServerPlayer passenger,
+            double pickupX,
+            double pickupY,
+            double pickupZ,
             double destinationX,
             double destinationY,
             double destinationZ
@@ -129,19 +209,18 @@ public class KarwaSavedData extends SavedData {
             return null;
         }
 
-        if (!Double.isFinite(destinationX)
-                || !Double.isFinite(destinationY)
-                || !Double.isFinite(destinationZ)) {
+        if (!isValidCoordinate(pickupX)
+                || !isValidCoordinate(pickupZ)
+                || !isValidCoordinate(destinationX)
+                || !isValidCoordinate(destinationZ)
+                || !Double.isFinite(pickupY)
+                || !Double.isFinite(destinationY)) {
             return null;
         }
 
         if (hasActivePassengerOrder(passenger.getUUID())) {
             return null;
         }
-
-        double pickupX = passenger.getX();
-        double pickupY = passenger.getY();
-        double pickupZ = passenger.getZ();
 
         QMapsSavedData maps = QMapsSavedData.get(
                 passenger.getLevel()
@@ -200,6 +279,11 @@ public class KarwaSavedData extends SavedData {
         setDirty();
 
         return order;
+    }
+
+    private static boolean isValidCoordinate(double value) {
+        return Double.isFinite(value)
+                && Math.abs(value) <= 30000000.0D;
     }
 
     /**
@@ -323,7 +407,6 @@ public class KarwaSavedData extends SavedData {
 
     /**
      * Обновляет координаты активного водителя.
-     * Возвращает true, если координаты заметно изменились.
      */
     public synchronized boolean updateDriverPosition(
             ServerPlayer driver
@@ -365,8 +448,7 @@ public class KarwaSavedData extends SavedData {
     /**
      * Меняет статус заказа.
      *
-     * Пассажир может отменить заказ до начала поездки.
-     * Водитель управляет этапами поездки.
+     * После завершения или отмены запись удаляется.
      */
     public synchronized boolean updateOrderStatus(
             ServerPlayer player,
@@ -409,16 +491,19 @@ public class KarwaSavedData extends SavedData {
                     && order.status != OrderStatus.PICKUP) {
                 return false;
             }
-
-            // Автоматический возврат после принятия заказа
-            // пока не выполняется.
         }
 
         if (!isValidTransition(order.status, newStatus)) {
             return false;
         }
 
-        order.status = newStatus;
+        if (newStatus == OrderStatus.COMPLETED
+                || newStatus == OrderStatus.CANCELLED) {
+            orders.remove(orderId);
+        } else {
+            order.status = newStatus;
+        }
+
         setDirty();
 
         return true;
@@ -565,10 +650,6 @@ public class KarwaSavedData extends SavedData {
 
     /**
      * 8 рублей за посадку + 1 рубль за каждые начатые 30 блоков.
-     *
-     * 30 блоков  = 9 рублей
-     * 60 блоков  = 10 рублей
-     * 100 блоков = 12 рублей
      */
     public static long calculateFare(double distance) {
         long chargedBlocks = (long) Math.ceil(distance / 30.0D);
