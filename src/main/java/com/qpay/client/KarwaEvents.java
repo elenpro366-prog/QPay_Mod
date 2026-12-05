@@ -1,6 +1,6 @@
-package com.qpay.client;
 
-import com.qpay.karwa.KarwaSavedData;
+package com.qpay.karwa;
+
 import com.qpay.network.QPayNetwork;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
@@ -12,7 +12,7 @@ import net.minecraftforge.fml.common.Mod;
         modid = "qpay",
         bus = Mod.EventBusSubscriber.Bus.FORGE
 )
-public class KarwaEvents {
+public final class KarwaEvents {
 
     private KarwaEvents() {
     }
@@ -23,16 +23,15 @@ public class KarwaEvents {
             return;
         }
 
-        if (!(event.player instanceof ServerPlayer)) {
+        if (!(event.player instanceof ServerPlayer player)) {
             return;
         }
 
-        ServerPlayer player = (ServerPlayer) event.player;
-
-        if (player.getLevel().dimension() != Level.OVERWORLD) {
+        if (player.level.dimension() != Level.OVERWORLD) {
             return;
         }
 
+        // Обновляем координаты не каждый тик, а раз в полсекунды.
         if (player.tickCount % 10 != 0) {
             return;
         }

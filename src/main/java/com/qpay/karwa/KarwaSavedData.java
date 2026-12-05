@@ -563,9 +563,16 @@ public class KarwaSavedData extends SavedData {
         return player.level.dimension().equals(Level.OVERWORLD);
     }
 
+    /**
+     * 8 рублей за посадку + 1 рубль за каждые начатые 30 блоков.
+     *
+     * 30 блоков  = 9 рублей
+     * 60 блоков  = 10 рублей
+     * 100 блоков = 12 рублей
+     */
     public static long calculateFare(double distance) {
-        long chargedBlocks = (long) Math.ceil(distance / 50.0D);
-        return 5L + Math.max(0L, chargedBlocks);
+        long chargedBlocks = (long) Math.ceil(distance / 30.0D);
+        return 8L + Math.max(0L, chargedBlocks);
     }
 
     public enum OrderStatus {

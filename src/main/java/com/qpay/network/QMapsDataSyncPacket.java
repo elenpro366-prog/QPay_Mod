@@ -1,3 +1,4 @@
+
 package com.qpay.network;
 
 import com.qpay.client.ClientQMapsData;
@@ -16,10 +17,12 @@ public class QMapsDataSyncPacket {
 
     private final List<ClientQMapsData.RoadView> roads;
     private final List<BlockPos> intersections;
+    private final List<ClientQMapsData.MapObjectView> mapObjects;
 
     public QMapsDataSyncPacket(
             List<QMapsSavedData.Road> roads,
-            List<BlockPos> intersections
+            List<BlockPos> intersections,
+            List<QMapsSavedData.MapObject> mapObjects
     ) {
         this.roads = new ArrayList<>();
 
@@ -37,15 +40,27 @@ public class QMapsDataSyncPacket {
         for (BlockPos point : intersections) {
             this.intersections.add(point.immutable());
         }
+
+        this.mapObjects = new ArrayList<>();
+
+        for (QMapsSavedData.MapObject object : mapObjects) {
+            this.mapObjects.add(new ClientQMapsData.MapObjectView(
+                    object.getId(),
+                    object.getName(),
+                    object.getPosition()
+            ));
+        }
     }
 
     private QMapsDataSyncPacket(
             List<ClientQMapsData.RoadView> roads,
             List<BlockPos> intersections,
+            List<ClientQMapsData.MapObjectView> mapObjects,
             boolean clientData
     ) {
         this.roads = roads;
         this.intersections = intersections;
+        this.mapObjects = mapObjects;
     }
 
     public static void encode(
@@ -70,11 +85,17 @@ public class QMapsDataSyncPacket {
         for (BlockPos point : packet.intersections) {
             buffer.writeBlockPos(point);
         }
+
+        buffer.writeVarInt(packet.mapObjects.size());
+
+        for (ClientQMapsData.MapObjectView object : packet.mapObjects) {
+            buffer.writeLong(object.getId());
+            buffer.writeUtf(object.getName(), 48);
+            buffer.writeBlockPos(object.getPosition());
+        }
     }
 
-    public static QMapsDataSyncPacket decode(
-            FriendlyByteBuf buffer
-    ) {
+    public static QMapsDataSyncPacket decode(FriendlyByteBuf buffer) {
         int roadCount = buffer.readVarInt();
 
         if (roadCount < 0 || roadCount > 10000) {
@@ -92,7 +113,6 @@ public class QMapsDataSyncPacket {
 
             String name = buffer.readUtf(32);
             boolean oneWay = buffer.readBoolean();
-
             int pointCount = buffer.readVarInt();
 
             if (pointCount < 2 || pointCount > 12) {
@@ -116,9 +136,7 @@ public class QMapsDataSyncPacket {
         int intersectionCount = buffer.readVarInt();
 
         if (intersectionCount < 0 || intersectionCount > 10000) {
-            throw new IllegalArgumentException(
-                    "Invalid intersection count"
-            );
+            throw new IllegalArgumentException("Invalid intersection count");
         }
 
         List<BlockPos> intersections = new ArrayList<>();
@@ -127,9 +145,34 @@ public class QMapsDataSyncPacket {
             intersections.add(buffer.readBlockPos());
         }
 
+        int objectCount = buffer.readVarInt();
+
+        if (objectCount < 0 || objectCount > 10000) {
+            throw new IllegalArgumentException("Invalid map object count");
+        }
+
+        List<ClientQMapsData.MapObjectView> objects = new ArrayList<>();
+
+        for (int i = 0; i < objectCount; i++) {
+            long id = buffer.readLong();
+            String name = buffer.readUtf(48);
+            BlockPos position = buffer.readBlockPos();
+
+            if (id <= 0L || name.isBlank()) {
+                throw new IllegalArgumentException("Invalid map object");
+            }
+
+            objects.add(new ClientQMapsData.MapObjectView(
+                    id,
+                    name,
+                    position
+            ));
+        }
+
         return new QMapsDataSyncPacket(
                 roads,
                 intersections,
+                objects,
                 true
         );
     }
@@ -145,7 +188,8 @@ public class QMapsDataSyncPacket {
                         Dist.CLIENT,
                         () -> () -> ClientQMapsData.set(
                                 packet.roads,
-                                packet.intersections
+                                packet.intersections,
+                                packet.mapObjects
                         )
                 )
         );

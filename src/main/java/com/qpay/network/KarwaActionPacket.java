@@ -16,6 +16,7 @@ public class KarwaActionPacket {
     public static final String CANCEL_ORDER = "cancel_order";
     public static final String UPDATE_STATUS = "update_status";
     public static final String SET_PLATE = "set_plate";
+    public static final String REQUEST_SYNC = "request_sync";
 
     private final String action;
     private final long orderId;
@@ -106,6 +107,10 @@ public class KarwaActionPacket {
             KarwaSavedData data = KarwaSavedData.get(player);
 
             switch (packet.action) {
+                case REQUEST_SYNC:
+                    QPayNetwork.syncKarwa(player);
+                    return;
+
                 case CREATE_ORDER:
                     data.createOrder(
                             player,
@@ -158,6 +163,10 @@ public class KarwaActionPacket {
         });
 
         context.setPacketHandled(true);
+    }
+
+    public static KarwaActionPacket requestSync() {
+        return simple(REQUEST_SYNC, 0L, "");
     }
 
     public static KarwaActionPacket createOrder(

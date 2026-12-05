@@ -1,3 +1,4 @@
+
 package com.qpay.client;
 
 import net.minecraft.core.BlockPos;
@@ -10,13 +11,23 @@ public class ClientQMapsData {
 
     private static final List<RoadView> roads = new ArrayList<>();
     private static final List<BlockPos> intersections = new ArrayList<>();
+    private static final List<MapObjectView> mapObjects = new ArrayList<>();
 
     public static void set(
             List<RoadView> newRoads,
             List<BlockPos> newIntersections
     ) {
+        set(newRoads, newIntersections, Collections.emptyList());
+    }
+
+    public static void set(
+            List<RoadView> newRoads,
+            List<BlockPos> newIntersections,
+            List<MapObjectView> newObjects
+    ) {
         roads.clear();
         intersections.clear();
+        mapObjects.clear();
 
         if (newRoads != null) {
             roads.addAll(newRoads);
@@ -26,6 +37,10 @@ public class ClientQMapsData {
             for (BlockPos point : newIntersections) {
                 intersections.add(point.immutable());
             }
+        }
+
+        if (newObjects != null) {
+            mapObjects.addAll(newObjects);
         }
     }
 
@@ -37,8 +52,11 @@ public class ClientQMapsData {
         return Collections.unmodifiableList(intersections);
     }
 
-    public static class RoadView {
+    public static List<MapObjectView> getMapObjects() {
+        return Collections.unmodifiableList(mapObjects);
+    }
 
+    public static class RoadView {
         private final long id;
         private final String name;
         private final List<BlockPos> points;
@@ -75,6 +93,34 @@ public class ClientQMapsData {
 
         public boolean isOneWay() {
             return oneWay;
+        }
+    }
+
+    public static class MapObjectView {
+        private final long id;
+        private final String name;
+        private final BlockPos position;
+
+        public MapObjectView(
+                long id,
+                String name,
+                BlockPos position
+        ) {
+            this.id = id;
+            this.name = name;
+            this.position = position.immutable();
+        }
+
+        public long getId() {
+            return id;
+        }
+
+        public String getName() {
+            return name;
+        }
+
+        public BlockPos getPosition() {
+            return position;
         }
     }
 }

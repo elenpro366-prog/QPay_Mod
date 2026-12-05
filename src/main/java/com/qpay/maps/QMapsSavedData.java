@@ -1,3 +1,4 @@
+
 package com.qpay.maps;
 
 import net.minecraft.core.BlockPos;
@@ -18,8 +19,10 @@ public class QMapsSavedData extends SavedData {
 
     private final List<Road> roads = new ArrayList<>();
     private final List<BlockPos> intersections = new ArrayList<>();
+    private final List<MapObject> objects = new ArrayList<>();
 
     private long nextRoadId = 1L;
+    private long nextObjectId = 1L;
 
     public static QMapsSavedData get(ServerLevel level) {
         ServerLevel overworld = level.getServer().overworld();
@@ -35,22 +38,14 @@ public class QMapsSavedData extends SavedData {
         QMapsSavedData data = new QMapsSavedData();
 
         ListTag roadsTag = tag.getList("Roads", Tag.TAG_COMPOUND);
-        long highestId = 0L;
+        long highestRoadId = 0L;
 
         for (int i = 0; i < roadsTag.size(); i++) {
             CompoundTag roadTag = roadsTag.getCompound(i);
 
             String name = roadTag.getString("Name");
             boolean oneWay = roadTag.getBoolean("OneWay");
-            String ownerString = roadTag.getString("Owner");
-
-            UUID owner;
-
-            try {
-                owner = UUID.fromString(ownerString);
-            } catch (Exception exception) {
-                owner = new UUID(0L, 0L);
-            }
+            UUID owner = readUuid(roadTag.getString("Owner"));
 
             List<BlockPos> points = new ArrayList<>();
             ListTag pointsTag = roadTag.getList("Points", Tag.TAG_COMPOUND);
@@ -69,10 +64,10 @@ public class QMapsSavedData extends SavedData {
                 long roadId = roadTag.getLong("RoadId");
 
                 if (roadId <= 0L || containsRoadId(data.roads, roadId)) {
-                    roadId = highestId + 1L;
+                    roadId = highestRoadId + 1L;
                 }
 
-                highestId = Math.max(highestId, roadId);
+                highestRoadId = Math.max(highestRoadId, roadId);
 
                 data.roads.add(new Road(
                         roadId,
@@ -86,7 +81,7 @@ public class QMapsSavedData extends SavedData {
 
         data.nextRoadId = Math.max(
                 1L,
-                Math.max(tag.getLong("NextRoadId"), highestId + 1L)
+                Math.max(tag.getLong("NextRoadId"), highestRoadId + 1L)
         );
 
         ListTag intersectionsTag =
@@ -106,7 +101,53 @@ public class QMapsSavedData extends SavedData {
             }
         }
 
+        ListTag objectsTag = tag.getList("MapObjects", Tag.TAG_COMPOUND);
+        long highestObjectId = 0L;
+
+        for (int i = 0; i < objectsTag.size(); i++) {
+            CompoundTag objectTag = objectsTag.getCompound(i);
+
+            long objectId = objectTag.getLong("ObjectId");
+
+            if (objectId <= 0L || containsObjectId(data.objects, objectId)) {
+                objectId = highestObjectId + 1L;
+            }
+
+            highestObjectId = Math.max(highestObjectId, objectId);
+
+            String name = objectTag.getString("Name");
+            if (name.isBlank()) {
+                continue;
+            }
+
+            BlockPos position = new BlockPos(
+                    objectTag.getInt("X"),
+                    objectTag.getInt("Y"),
+                    objectTag.getInt("Z")
+            );
+
+            data.objects.add(new MapObject(
+                    objectId,
+                    name,
+                    position,
+                    readUuid(objectTag.getString("Owner"))
+            ));
+        }
+
+        data.nextObjectId = Math.max(
+                1L,
+                Math.max(tag.getLong("NextObjectId"), highestObjectId + 1L)
+        );
+
         return data;
+    }
+
+    private static UUID readUuid(String value) {
+        try {
+            return UUID.fromString(value);
+        } catch (Exception exception) {
+            return new UUID(0L, 0L);
+        }
     }
 
     private static boolean containsRoadId(List<Road> roads, long id) {
@@ -115,7 +156,18 @@ public class QMapsSavedData extends SavedData {
                 return true;
             }
         }
+        return false;
+    }
 
+    private static boolean containsObjectId(
+            List<MapObject> objects,
+            long id
+    ) {
+        for (MapObject object : objects) {
+            if (object.getId() == id) {
+                return true;
+            }
+        }
         return false;
     }
 
@@ -135,11 +187,9 @@ public class QMapsSavedData extends SavedData {
 
             for (BlockPos point : road.getPoints()) {
                 CompoundTag pointTag = new CompoundTag();
-
                 pointTag.putInt("X", point.getX());
                 pointTag.putInt("Y", point.getY());
                 pointTag.putInt("Z", point.getZ());
-
                 pointsTag.add(pointTag);
             }
 
@@ -154,15 +204,31 @@ public class QMapsSavedData extends SavedData {
 
         for (BlockPos point : intersections) {
             CompoundTag pointTag = new CompoundTag();
-
             pointTag.putInt("X", point.getX());
             pointTag.putInt("Y", point.getY());
             pointTag.putInt("Z", point.getZ());
-
             intersectionsTag.add(pointTag);
         }
 
         tag.put("Intersections", intersectionsTag);
+
+        ListTag objectsTag = new ListTag();
+
+        for (MapObject object : objects) {
+            CompoundTag objectTag = new CompoundTag();
+
+            objectTag.putLong("ObjectId", object.getId());
+            objectTag.putString("Name", object.getName());
+            objectTag.putInt("X", object.getPosition().getX());
+            objectTag.putInt("Y", object.getPosition().getY());
+            objectTag.putInt("Z", object.getPosition().getZ());
+            objectTag.putString("Owner", object.getOwner().toString());
+
+            objectsTag.add(objectTag);
+        }
+
+        tag.put("MapObjects", objectsTag);
+        tag.putLong("NextObjectId", nextObjectId);
 
         return tag;
     }
@@ -192,7 +258,6 @@ public class QMapsSavedData extends SavedData {
 
         roads.add(road);
         setDirty();
-
         return road;
     }
 
@@ -201,9 +266,7 @@ public class QMapsSavedData extends SavedData {
             return false;
         }
 
-        boolean removed = roads.removeIf(
-                road -> road.getId() == roadId
-        );
+        boolean removed = roads.removeIf(road -> road.getId() == roadId);
 
         if (removed) {
             setDirty();
@@ -213,19 +276,12 @@ public class QMapsSavedData extends SavedData {
     }
 
     public boolean addIntersection(BlockPos position) {
-        if (position == null) {
+        if (position == null || intersections.contains(position)) {
             return false;
-        }
-
-        for (BlockPos existing : intersections) {
-            if (existing.equals(position)) {
-                return false;
-            }
         }
 
         intersections.add(position.immutable());
         setDirty();
-
         return true;
     }
 
@@ -234,8 +290,48 @@ public class QMapsSavedData extends SavedData {
             return false;
         }
 
-        boolean removed = intersections.removeIf(
-                existing -> existing.equals(position)
+        boolean removed = intersections.removeIf(position::equals);
+
+        if (removed) {
+            setDirty();
+        }
+
+        return removed;
+    }
+
+    public MapObject addMapObject(
+            String name,
+            BlockPos position,
+            UUID owner
+    ) {
+        if (name == null || name.trim().isEmpty()
+                || name.trim().length() > 48
+                || position == null
+                || owner == null
+                || nextObjectId <= 0L
+                || nextObjectId == Long.MAX_VALUE) {
+            return null;
+        }
+
+        MapObject object = new MapObject(
+                nextObjectId++,
+                name.trim(),
+                position,
+                owner
+        );
+
+        objects.add(object);
+        setDirty();
+        return object;
+    }
+
+    public boolean removeMapObject(long objectId) {
+        if (objectId <= 0L) {
+            return false;
+        }
+
+        boolean removed = objects.removeIf(
+                object -> object.getId() == objectId
         );
 
         if (removed) {
@@ -253,8 +349,11 @@ public class QMapsSavedData extends SavedData {
         return Collections.unmodifiableList(intersections);
     }
 
-    public static class Road {
+    public List<MapObject> getMapObjects() {
+        return Collections.unmodifiableList(objects);
+    }
 
+    public static class Road {
         private final long id;
         private final String name;
         private final List<BlockPos> points;
@@ -294,6 +393,41 @@ public class QMapsSavedData extends SavedData {
 
         public boolean isOneWay() {
             return oneWay;
+        }
+
+        public UUID getOwner() {
+            return owner;
+        }
+    }
+
+    public static class MapObject {
+        private final long id;
+        private final String name;
+        private final BlockPos position;
+        private final UUID owner;
+
+        public MapObject(
+                long id,
+                String name,
+                BlockPos position,
+                UUID owner
+        ) {
+            this.id = id;
+            this.name = name;
+            this.position = position.immutable();
+            this.owner = owner;
+        }
+
+        public long getId() {
+            return id;
+        }
+
+        public String getName() {
+            return name;
+        }
+
+        public BlockPos getPosition() {
+            return position;
         }
 
         public UUID getOwner() {

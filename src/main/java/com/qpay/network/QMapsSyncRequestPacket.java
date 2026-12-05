@@ -38,15 +38,14 @@ public class QMapsSyncRequestPacket {
                 return;
             }
 
-            QMapsSavedData data = QMapsSavedData.get(
-                    player.getLevel()
-            );
+            QMapsSavedData data = QMapsSavedData.get(player.getLevel());
 
             QPayNetwork.CHANNEL.send(
                     PacketDistributor.PLAYER.with(() -> player),
                     new QMapsDataSyncPacket(
                             data.getRoads(),
-                            data.getIntersections()
+                            data.getIntersections(),
+                            data.getMapObjects()
                     )
             );
         });

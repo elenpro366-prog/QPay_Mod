@@ -1,3 +1,4 @@
+
 package com.qpay.network;
 
 import com.qpay.maps.QMapsSavedData;
@@ -19,6 +20,8 @@ public class QMapsActionPacket {
     private static final int ADD_INTERSECTION = 1;
     private static final int DELETE_ROAD = 2;
     private static final int DELETE_INTERSECTION = 3;
+    private static final int CREATE_MAP_OBJECT = 4;
+    private static final int DELETE_MAP_OBJECT = 5;
 
     private final int action;
     private final String roadName;
@@ -52,41 +55,48 @@ public class QMapsActionPacket {
             List<BlockPos> points
     ) {
         return new QMapsActionPacket(
-                CREATE_ROAD,
-                name,
-                oneWay,
-                0L,
-                points
+                CREATE_ROAD, name, oneWay, 0L, points
         );
     }
 
     public static QMapsActionPacket addIntersection(BlockPos position) {
         return new QMapsActionPacket(
-                ADD_INTERSECTION,
-                "",
-                false,
-                0L,
-                List.of(position)
+                ADD_INTERSECTION, "", false, 0L, List.of(position)
         );
     }
 
     public static QMapsActionPacket deleteRoad(long roadId) {
         return new QMapsActionPacket(
-                DELETE_ROAD,
-                "",
-                false,
-                roadId,
-                null
+                DELETE_ROAD, "", false, roadId, null
         );
     }
 
     public static QMapsActionPacket deleteIntersection(BlockPos position) {
         return new QMapsActionPacket(
-                DELETE_INTERSECTION,
-                "",
+                DELETE_INTERSECTION, "", false, 0L, List.of(position)
+        );
+    }
+
+    public static QMapsActionPacket createMapObject(
+            String name,
+            BlockPos position
+    ) {
+        return new QMapsActionPacket(
+                CREATE_MAP_OBJECT,
+                name,
                 false,
                 0L,
                 List.of(position)
+        );
+    }
+
+    public static QMapsActionPacket deleteMapObject(long objectId) {
+        return new QMapsActionPacket(
+                DELETE_MAP_OBJECT,
+                "",
+                false,
+                objectId,
+                null
         );
     }
 
@@ -95,7 +105,7 @@ public class QMapsActionPacket {
             FriendlyByteBuf buffer
     ) {
         buffer.writeVarInt(packet.action);
-        buffer.writeUtf(packet.roadName, 32);
+        buffer.writeUtf(packet.roadName, 48);
         buffer.writeBoolean(packet.oneWay);
         buffer.writeLong(packet.roadId);
         buffer.writeVarInt(packet.points.size());
@@ -107,12 +117,12 @@ public class QMapsActionPacket {
 
     public static QMapsActionPacket decode(FriendlyByteBuf buffer) {
         int action = buffer.readVarInt();
-        String roadName = buffer.readUtf(32);
+        String roadName = buffer.readUtf(48);
         boolean oneWay = buffer.readBoolean();
         long roadId = buffer.readLong();
         int pointCount = buffer.readVarInt();
 
-        if (action < CREATE_ROAD || action > DELETE_INTERSECTION) {
+        if (action < CREATE_ROAD || action > DELETE_MAP_OBJECT) {
             throw new IllegalArgumentException("Invalid QMaps action");
         }
 
@@ -152,14 +162,33 @@ public class QMapsActionPacket {
 
             QMapsSavedData data = QMapsSavedData.get(player.getLevel());
 
-            if (packet.action == CREATE_ROAD) {
-                createRoad(packet, player, data);
-            } else if (packet.action == ADD_INTERSECTION) {
-                addIntersection(packet, player, data);
-            } else if (packet.action == DELETE_ROAD) {
-                deleteRoad(packet, data);
-            } else if (packet.action == DELETE_INTERSECTION) {
-                deleteIntersection(packet, data);
+            switch (packet.action) {
+                case CREATE_ROAD:
+                    createRoad(packet, player, data);
+                    break;
+
+                case ADD_INTERSECTION:
+                    addIntersection(packet, player, data);
+                    break;
+
+                case DELETE_ROAD:
+                    deleteRoad(packet, data);
+                    break;
+
+                case DELETE_INTERSECTION:
+                    deleteIntersection(packet, data);
+                    break;
+
+                case CREATE_MAP_OBJECT:
+                    createMapObject(packet, player, data);
+                    break;
+
+                case DELETE_MAP_OBJECT:
+                    deleteMapObject(packet, data);
+                    break;
+
+                default:
+                    break;
             }
         });
 
@@ -184,7 +213,6 @@ public class QMapsActionPacket {
             if (!isValidPosition(player, point)) {
                 return;
             }
-
             validatedPoints.add(point.immutable());
         }
 
@@ -211,11 +239,8 @@ public class QMapsActionPacket {
 
         BlockPos position = packet.points.get(0);
 
-        if (!isValidPosition(player, position)) {
-            return;
-        }
-
-        if (data.addIntersection(position)) {
+        if (isValidPosition(player, position)
+                && data.addIntersection(position)) {
             syncMap(data);
         }
     }
@@ -224,11 +249,8 @@ public class QMapsActionPacket {
             QMapsActionPacket packet,
             QMapsSavedData data
     ) {
-        if (packet.roadId <= 0L || !packet.points.isEmpty()) {
-            return;
-        }
-
-        if (data.removeRoad(packet.roadId)) {
+        if (packet.roadId > 0L && packet.points.isEmpty()
+                && data.removeRoad(packet.roadId)) {
             syncMap(data);
         }
     }
@@ -237,11 +259,46 @@ public class QMapsActionPacket {
             QMapsActionPacket packet,
             QMapsSavedData data
     ) {
-        if (packet.points.size() != 1 || packet.roadId != 0L) {
+        if (packet.points.size() == 1
+                && packet.roadId == 0L
+                && data.removeIntersection(packet.points.get(0))) {
+            syncMap(data);
+        }
+    }
+
+    private static void createMapObject(
+            QMapsActionPacket packet,
+            ServerPlayer player,
+            QMapsSavedData data
+    ) {
+        if (packet.roadName.isBlank()
+                || packet.roadName.length() > 48
+                || packet.points.size() != 1) {
             return;
         }
 
-        if (data.removeIntersection(packet.points.get(0))) {
+        BlockPos position = packet.points.get(0);
+
+        if (!isValidPosition(player, position)) {
+            return;
+        }
+
+        if (data.addMapObject(
+                packet.roadName,
+                position,
+                player.getUUID()
+        ) != null) {
+            syncMap(data);
+        }
+    }
+
+    private static void deleteMapObject(
+            QMapsActionPacket packet,
+            QMapsSavedData data
+    ) {
+        if (packet.roadId > 0L
+                && packet.points.isEmpty()
+                && data.removeMapObject(packet.roadId)) {
             syncMap(data);
         }
     }
@@ -280,7 +337,8 @@ public class QMapsActionPacket {
                 PacketDistributor.ALL.noArg(),
                 new QMapsDataSyncPacket(
                         data.getRoads(),
-                        data.getIntersections()
+                        data.getIntersections(),
+                        data.getMapObjects()
                 )
         );
     }
