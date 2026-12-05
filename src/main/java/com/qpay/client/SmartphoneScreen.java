@@ -580,6 +580,8 @@ public class SmartphoneScreen extends Screen {
                 mapUpdateTimer = 0;
                 updatePhoneMapTexture();
             }
+        } else if ("Karwa".equals(openedApp) || "Вод.".equals(openedApp)) {
+            KarwaPhoneApp.tick();
         }
     }
 
@@ -719,6 +721,10 @@ public class SmartphoneScreen extends Screen {
 
         if (openedApp.equals("Карты")) {
             renderPhoneMap(poseStack, mouseX, mouseY);
+        } else if ("Karwa".equals(openedApp)) {
+            KarwaPhoneApp.render(poseStack, font, screenX, screenY, screenW, screenH, false);
+        } else if ("Вод.".equals(openedApp)) {
+            KarwaPhoneApp.render(poseStack, font, screenX, screenY, screenW, screenH, true);
         } else if (openedApp.equals("QPay")) {
             int cardColor = creative ? 0xFF9A168F : 0xFFB85A19;
             fill(poseStack,
@@ -777,11 +783,19 @@ public class SmartphoneScreen extends Screen {
             if (openedApp != null) {
                 if (mouseX >= screenX + 4 && mouseX <= screenX + 65
                         && mouseY >= screenY + 47 && mouseY <= screenY + 68) {
+                    if ("Karwa".equals(openedApp) || "Вод.".equals(openedApp)) {
+                        KarwaPhoneApp.onClose();
+                    }
                     openedApp = null;
                     notification = "";
                     routeMode = false;
                     releaseMapTexture();
                     return true;
+                }
+
+                if ("Karwa".equals(openedApp) || "Вод.".equals(openedApp)) {
+                    return KarwaPhoneApp.click(mouseX, mouseY, screenX, screenY, screenW,
+                            "Вод.".equals(openedApp));
                 }
 
                 if ("Карты".equals(openedApp)
@@ -828,6 +842,9 @@ public class SmartphoneScreen extends Screen {
                     openedApp = apps[i];
                     notification = "";
                     if ("Карты".equals(openedApp)) initializeMap();
+                    if ("Karwa".equals(openedApp) || "Вод.".equals(openedApp)) {
+                        KarwaPhoneApp.onOpen();
+                    }
                     return true;
                 }
             }
@@ -879,7 +896,7 @@ public class SmartphoneScreen extends Screen {
     ) {
         if ("Карты".equals(openedApp) && isInsideMap(mouseX, mouseY)) {
             mapZoom *= delta > 0 ? 0.8 : 1.25;
-            mapZoom = Math.max(0.5, Math.min(32.0, mapZoom));
+            mapZoom = Math.max(0.05, Math.min(32.0, mapZoom));
             mapUpdateTimer = 20;
             return true;
         }
@@ -887,7 +904,20 @@ public class SmartphoneScreen extends Screen {
     }
 
     @Override
+    public boolean charTyped(char codePoint, int modifiers) {
+        if (("Karwa".equals(openedApp) || "Вод.".equals(openedApp))
+                && KarwaPhoneApp.charTyped(codePoint)) {
+            return true;
+        }
+        return super.charTyped(codePoint, modifiers);
+    }
+
+    @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (("Karwa".equals(openedApp) || "Вод.".equals(openedApp))
+                && KarwaPhoneApp.keyPressed(keyCode)) {
+            return true;
+        }
         if (keyCode == 256) {
             Minecraft.getInstance().setScreen(null);
             return true;
