@@ -18,6 +18,7 @@ public class QMapsActionPacket {
     private static final int CREATE_ROAD = 0;
     private static final int ADD_INTERSECTION = 1;
     private static final int DELETE_ROAD = 2;
+    private static final int DELETE_INTERSECTION = 3;
 
     private final int action;
     private final String roadName;
@@ -79,6 +80,16 @@ public class QMapsActionPacket {
         );
     }
 
+    public static QMapsActionPacket deleteIntersection(BlockPos position) {
+        return new QMapsActionPacket(
+                DELETE_INTERSECTION,
+                "",
+                false,
+                0L,
+                List.of(position)
+        );
+    }
+
     public static void encode(
             QMapsActionPacket packet,
             FriendlyByteBuf buffer
@@ -101,7 +112,7 @@ public class QMapsActionPacket {
         long roadId = buffer.readLong();
         int pointCount = buffer.readVarInt();
 
-        if (action < CREATE_ROAD || action > DELETE_ROAD) {
+        if (action < CREATE_ROAD || action > DELETE_INTERSECTION) {
             throw new IllegalArgumentException("Invalid QMaps action");
         }
 
@@ -147,6 +158,8 @@ public class QMapsActionPacket {
                 addIntersection(packet, player, data);
             } else if (packet.action == DELETE_ROAD) {
                 deleteRoad(packet, data);
+            } else if (packet.action == DELETE_INTERSECTION) {
+                deleteIntersection(packet, data);
             }
         });
 
@@ -182,11 +195,9 @@ public class QMapsActionPacket {
                 player.getUUID()
         );
 
-        if (road == null) {
-            return;
+        if (road != null) {
+            syncMap(data);
         }
-
-        syncMap(data);
     }
 
     private static void addIntersection(
@@ -218,6 +229,19 @@ public class QMapsActionPacket {
         }
 
         if (data.removeRoad(packet.roadId)) {
+            syncMap(data);
+        }
+    }
+
+    private static void deleteIntersection(
+            QMapsActionPacket packet,
+            QMapsSavedData data
+    ) {
+        if (packet.points.size() != 1 || packet.roadId != 0L) {
+            return;
+        }
+
+        if (data.removeIntersection(packet.points.get(0))) {
             syncMap(data);
         }
     }

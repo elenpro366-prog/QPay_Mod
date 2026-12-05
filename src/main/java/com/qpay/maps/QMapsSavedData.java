@@ -35,7 +35,6 @@ public class QMapsSavedData extends SavedData {
         QMapsSavedData data = new QMapsSavedData();
 
         ListTag roadsTag = tag.getList("Roads", Tag.TAG_COMPOUND);
-
         long highestId = 0L;
 
         for (int i = 0; i < roadsTag.size(); i++) {
@@ -69,7 +68,6 @@ public class QMapsSavedData extends SavedData {
             if (points.size() >= 2 && points.size() <= 12) {
                 long roadId = roadTag.getLong("RoadId");
 
-                // Старые сохранения не содержат RoadId.
                 if (roadId <= 0L || containsRoadId(data.roads, roadId)) {
                     roadId = highestId + 1L;
                 }
@@ -88,10 +86,7 @@ public class QMapsSavedData extends SavedData {
 
         data.nextRoadId = Math.max(
                 1L,
-                Math.max(
-                        tag.getLong("NextRoadId"),
-                        highestId + 1L
-                )
+                Math.max(tag.getLong("NextRoadId"), highestId + 1L)
         );
 
         ListTag intersectionsTag =
@@ -100,11 +95,15 @@ public class QMapsSavedData extends SavedData {
         for (int i = 0; i < intersectionsTag.size(); i++) {
             CompoundTag pointTag = intersectionsTag.getCompound(i);
 
-            data.intersections.add(new BlockPos(
+            BlockPos position = new BlockPos(
                     pointTag.getInt("X"),
                     pointTag.getInt("Y"),
                     pointTag.getInt("Z")
-            ));
+            );
+
+            if (!data.intersections.contains(position)) {
+                data.intersections.add(position);
+            }
         }
 
         return data;
@@ -228,6 +227,22 @@ public class QMapsSavedData extends SavedData {
         setDirty();
 
         return true;
+    }
+
+    public boolean removeIntersection(BlockPos position) {
+        if (position == null) {
+            return false;
+        }
+
+        boolean removed = intersections.removeIf(
+                existing -> existing.equals(position)
+        );
+
+        if (removed) {
+            setDirty();
+        }
+
+        return removed;
     }
 
     public List<Road> getRoads() {

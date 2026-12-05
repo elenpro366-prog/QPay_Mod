@@ -48,6 +48,7 @@ public class MapEditorScreen extends Screen {
 
     private boolean selectingRoad;
     private long selectedRoadId = -1L;
+    private BlockPos selectedIntersection;
 
     private boolean leftMouseDown;
     private boolean dragging;
@@ -168,13 +169,13 @@ public class MapEditorScreen extends Screen {
 
                 int worldX = (int) Math.floor(
                         centerX
-                                + (pixelX - TEXTURE_SIZE / 2.0)
+                                + (pixelX + 0.5 - TEXTURE_SIZE / 2.0)
                                 * blocksPerTexturePixel
                 );
 
                 int worldZ = (int) Math.floor(
                         centerZ
-                                + (pixelZ - TEXTURE_SIZE / 2.0)
+                                + (pixelZ + 0.5 - TEXTURE_SIZE / 2.0)
                                 * blocksPerTexturePixel
                 );
 
@@ -185,13 +186,7 @@ public class MapEditorScreen extends Screen {
                 );
 
                 if (!level.hasChunkAt(checkPosition)) {
-                    setPixel(
-                            pixelX,
-                            pixelZ,
-                            55,
-                            55,
-                            61
-                    );
+                    setPixel(pixelX, pixelZ, 55, 55, 61);
                     continue;
                 }
 
@@ -207,25 +202,19 @@ public class MapEditorScreen extends Screen {
                         worldZ
                 );
 
-                BlockState state = level.getBlockState(
-                        surfacePosition
-                );
+                BlockState state = level.getBlockState(surfacePosition);
 
                 int color = state.getMapColor(
                         level,
                         surfacePosition
                 ).col;
 
-                int red = (color >> 16) & 255;
-                int green = (color >> 8) & 255;
-                int blue = color & 255;
-
                 setPixel(
                         pixelX,
                         pixelZ,
-                        red,
-                        green,
-                        blue
+                        (color >> 16) & 255,
+                        (color >> 8) & 255,
+                        color & 255
                 );
             }
         }
@@ -317,12 +306,23 @@ public class MapEditorScreen extends Screen {
         }
 
         if (selectingRoad) {
-            selectRoadAt(mouseX, mouseY);
+            selectObjectAt(mouseX, mouseY);
             return;
         }
 
         int worldX = (int) Math.floor(screenToWorldX(mouseX));
         int worldZ = (int) Math.floor(screenToWorldZ(mouseY));
+
+        BlockPos checkPosition = new BlockPos(
+                worldX,
+                minecraft.level.getMinBuildHeight(),
+                worldZ
+        );
+
+        if (!minecraft.level.hasChunkAt(checkPosition)) {
+            status = "Эта область ещё не загружена";
+            return;
+        }
 
         int surfaceY = minecraft.level.getHeight(
                 Heightmap.Types.WORLD_SURFACE,
@@ -354,7 +354,6 @@ public class MapEditorScreen extends Screen {
         if (!roadPoints.isEmpty()
                 && roadPoints.get(roadPoints.size() - 1).getX() == worldX
                 && roadPoints.get(roadPoints.size() - 1).getZ() == worldZ) {
-
             status = "Эта точка совпадает с предыдущей";
             return;
         }
@@ -379,8 +378,8 @@ public class MapEditorScreen extends Screen {
         for (int i = 0; i < roadPoints.size(); i++) {
             BlockPos point = roadPoints.get(i);
 
-            double dx = worldToScreenX(point.getX()) - mouseX;
-            double dz = worldToScreenZ(point.getZ()) - mouseY;
+            double dx = worldToScreenX(point.getX() + 0.5) - mouseX;
+            double dz = worldToScreenZ(point.getZ() + 0.5) - mouseY;
 
             double distance = dx * dx + dz * dz;
 
@@ -433,9 +432,12 @@ public class MapEditorScreen extends Screen {
         status = "Запрос на сохранение дороги отправлен";
     }
 
-    private void selectRoadAt(double mouseX, double mouseY) {
+    private void selectObjectAt(double mouseX, double mouseY) {
         ClientQMapsData.RoadView nearestRoad = null;
-        double nearestDistance = Double.MAX_VALUE;
+        BlockPos nearestIntersection = null;
+
+        double nearestRoadDistance = Double.MAX_VALUE;
+        double nearestIntersectionDistance = Double.MAX_VALUE;
 
         for (ClientQMapsData.RoadView road : ClientQMapsData.getRoads()) {
             List<BlockPos> points = road.getPoints();
@@ -444,11 +446,11 @@ public class MapEditorScreen extends Screen {
                 BlockPos first = points.get(i - 1);
                 BlockPos second = points.get(i);
 
-                double x1 = worldToScreenX(first.getX());
-                double y1 = worldToScreenZ(first.getZ());
+                double x1 = worldToScreenX(first.getX() + 0.5);
+                double y1 = worldToScreenZ(first.getZ() + 0.5);
 
-                double x2 = worldToScreenX(second.getX());
-                double y2 = worldToScreenZ(second.getZ());
+                double x2 = worldToScreenX(second.getX() + 0.5);
+                double y2 = worldToScreenZ(second.getZ() + 0.5);
 
                 double distance = distanceToSegment(
                         mouseX,
@@ -459,20 +461,57 @@ public class MapEditorScreen extends Screen {
                         y2
                 );
 
-                if (distance < nearestDistance) {
-                    nearestDistance = distance;
+                if (distance < nearestRoadDistance) {
+                    nearestRoadDistance = distance;
                     nearestRoad = road;
                 }
             }
         }
 
-        if (nearestRoad != null && nearestDistance <= 12.0) {
+        for (BlockPos intersection : ClientQMapsData.getIntersections()) {
+            double x = worldToScreenX(intersection.getX() + 0.5);
+            double y = worldToScreenZ(intersection.getZ() + 0.5);
+
+            double distance = Math.hypot(
+                    mouseX - x,
+                    mouseY - y
+            );
+
+            if (distance < nearestIntersectionDistance) {
+                nearestIntersectionDistance = distance;
+                nearestIntersection = intersection;
+            }
+        }
+
+        boolean roadIsCloser =
+                nearestRoad != null
+                        && nearestRoadDistance <= 12.0
+                        && nearestRoadDistance <= nearestIntersectionDistance;
+
+        boolean intersectionIsCloser =
+                nearestIntersection != null
+                        && nearestIntersectionDistance <= 12.0
+                        && nearestIntersectionDistance < nearestRoadDistance;
+
+        if (intersectionIsCloser) {
+            selectedIntersection = nearestIntersection.immutable();
+            selectedRoadId = -1L;
+
+            status = "Выбран перекрёсток: X "
+                    + selectedIntersection.getX()
+                    + " / Z "
+                    + selectedIntersection.getZ();
+
+        } else if (roadIsCloser) {
             selectedRoadId = nearestRoad.getId();
+            selectedIntersection = null;
 
             status = "Выбрана дорога: " + nearestRoad.getName();
+
         } else {
             selectedRoadId = -1L;
-            status = "Рядом нет сохранённой дороги";
+            selectedIntersection = null;
+            status = "Рядом нет сохранённого объекта";
         }
     }
 
@@ -509,20 +548,35 @@ public class MapEditorScreen extends Screen {
         );
     }
 
-    private void deleteSelectedRoad() {
-        if (selectedRoadId <= 0L) {
-            status = "Сначала выберите дорогу";
+    private void deleteSelectedObject() {
+        if (selectedRoadId > 0L) {
+            QPayNetwork.sendQMapsAction(
+                    QMapsActionPacket.deleteRoad(selectedRoadId)
+            );
+
+            selectedRoadId = -1L;
+            selectedIntersection = null;
+            selectingRoad = false;
+
+            status = "Запрос на удаление дороги отправлен";
             return;
         }
 
-        QPayNetwork.sendQMapsAction(
-                QMapsActionPacket.deleteRoad(selectedRoadId)
-        );
+        if (selectedIntersection != null) {
+            QPayNetwork.sendQMapsAction(
+                    QMapsActionPacket.deleteIntersection(
+                            selectedIntersection
+                    )
+            );
 
-        selectedRoadId = -1L;
-        selectingRoad = false;
+            selectedIntersection = null;
+            selectingRoad = false;
 
-        status = "Запрос на удаление дороги отправлен";
+            status = "Запрос на удаление перекрёстка отправлен";
+            return;
+        }
+
+        status = "Сначала выберите дорогу или перекрёсток";
     }
 
     private void drawMap(PoseStack poseStack) {
@@ -582,10 +636,10 @@ public class MapEditorScreen extends Screen {
 
                 drawLine(
                         poseStack,
-                        (int) worldToScreenX(first.getX()),
-                        (int) worldToScreenZ(first.getZ()),
-                        (int) worldToScreenX(second.getX()),
-                        (int) worldToScreenZ(second.getZ()),
+                        (int) worldToScreenX(first.getX() + 0.5),
+                        (int) worldToScreenZ(first.getZ() + 0.5),
+                        (int) worldToScreenX(second.getX() + 0.5),
+                        (int) worldToScreenZ(second.getZ() + 0.5),
                         color
                 );
             }
@@ -593,12 +647,11 @@ public class MapEditorScreen extends Screen {
             if (!points.isEmpty()) {
                 BlockPos first = points.get(0);
 
-                int x = (int) worldToScreenX(first.getX());
-                int y = (int) worldToScreenZ(first.getZ());
+                int x = (int) worldToScreenX(first.getX() + 0.5);
+                int y = (int) worldToScreenZ(first.getZ() + 0.5);
 
                 if (x >= mapX && x <= mapX + mapWidth
                         && y >= mapY && y <= mapY + mapHeight) {
-
                     fill(
                             poseStack,
                             x - 3,
@@ -614,13 +667,18 @@ public class MapEditorScreen extends Screen {
 
     private void drawIntersections(PoseStack poseStack) {
         for (BlockPos point : ClientQMapsData.getIntersections()) {
-            int x = (int) worldToScreenX(point.getX());
-            int y = (int) worldToScreenZ(point.getZ());
+            int x = (int) worldToScreenX(point.getX() + 0.5);
+            int y = (int) worldToScreenZ(point.getZ() + 0.5);
 
             if (x < mapX - 6 || x > mapX + mapWidth + 6
                     || y < mapY - 6 || y > mapY + mapHeight + 6) {
                 continue;
             }
+
+            int color = selectedIntersection != null
+                    && selectedIntersection.equals(point)
+                    ? 0xFFFF783E
+                    : 0xFFFFD34D;
 
             fill(
                     poseStack,
@@ -637,7 +695,7 @@ public class MapEditorScreen extends Screen {
                     y - 3,
                     x + 4,
                     y + 4,
-                    0xFFFFD34D
+                    color
             );
         }
     }
@@ -649,10 +707,10 @@ public class MapEditorScreen extends Screen {
 
             drawLine(
                     poseStack,
-                    (int) worldToScreenX(first.getX()),
-                    (int) worldToScreenZ(first.getZ()),
-                    (int) worldToScreenX(second.getX()),
-                    (int) worldToScreenZ(second.getZ()),
+                    (int) worldToScreenX(first.getX() + 0.5),
+                    (int) worldToScreenZ(first.getZ() + 0.5),
+                    (int) worldToScreenX(second.getX() + 0.5),
+                    (int) worldToScreenZ(second.getZ() + 0.5),
                     0xFFFFD34D
             );
         }
@@ -662,8 +720,8 @@ public class MapEditorScreen extends Screen {
         for (int i = 0; i < roadPoints.size(); i++) {
             BlockPos point = roadPoints.get(i);
 
-            int x = (int) worldToScreenX(point.getX());
-            int y = (int) worldToScreenZ(point.getZ());
+            int x = (int) worldToScreenX(point.getX() + 0.5);
+            int y = (int) worldToScreenZ(point.getZ() + 0.5);
 
             if (x < mapX - 6 || x > mapX + mapWidth + 6
                     || y < mapY - 6 || y > mapY + mapHeight + 6) {
@@ -760,13 +818,8 @@ public class MapEditorScreen extends Screen {
         double directionX = -Math.sin(yawRadians);
         double directionZ = Math.cos(yawRadians);
 
-        int arrowX = markerX + (int) Math.round(
-                directionX * 14
-        );
-
-        int arrowY = markerY + (int) Math.round(
-                directionZ * 14
-        );
+        int arrowX = markerX + (int) Math.round(directionX * 14);
+        int arrowY = markerY + (int) Math.round(directionZ * 14);
 
         drawLine(
                 poseStack,
@@ -801,7 +854,6 @@ public class MapEditorScreen extends Screen {
         while (true) {
             if (x1 >= mapX && x1 < mapX + mapWidth
                     && y1 >= mapY && y1 < mapY + mapHeight) {
-
                 fill(
                         poseStack,
                         x1 - 1,
@@ -994,11 +1046,14 @@ public class MapEditorScreen extends Screen {
                 getButtonY(6),
                 buttonWidth,
                 buttonHeight,
-                selectingRoad ? "Выбор: включён" : "Выбрать дорогу",
+                selectingRoad ? "Выбор: включён" : "Выбрать объект",
                 mouseX,
                 mouseY,
                 selectingRoad
         );
+
+        boolean hasSelection =
+                selectedRoadId > 0L || selectedIntersection != null;
 
         drawButton(
                 poseStack,
@@ -1006,17 +1061,26 @@ public class MapEditorScreen extends Screen {
                 getButtonY(7),
                 buttonWidth,
                 buttonHeight,
-                "Удалить дорогу",
+                "Удалить объект",
                 mouseX,
                 mouseY,
-                selectedRoadId > 0L
+                hasSelection
         );
 
         if (selectedRoadId > 0L) {
             drawString(
                     poseStack,
                     font,
-                    "ID: " + selectedRoadId,
+                    "ID дороги: " + selectedRoadId,
+                    panelX + 8,
+                    getButtonY(7) + 22,
+                    0xFFFFA06A
+            );
+        } else if (selectedIntersection != null) {
+            drawString(
+                    poseStack,
+                    font,
+                    "Перекрёсток выбран",
                     panelX + 8,
                     getButtonY(7) + 22,
                     0xFFFFA06A
@@ -1069,6 +1133,9 @@ public class MapEditorScreen extends Screen {
 
             if (pendingIntersection) {
                 selectingRoad = false;
+                selectedRoadId = -1L;
+                selectedIntersection = null;
+
                 status = "Нажмите на карту, чтобы поставить перекрёсток";
             } else {
                 status = "Режим перекрёстков выключен";
@@ -1100,11 +1167,14 @@ public class MapEditorScreen extends Screen {
             selectingRoad = !selectingRoad;
             pendingIntersection = false;
 
+            selectedRoadId = -1L;
+            selectedIntersection = null;
+
             if (selectingRoad) {
                 roadPoints.clear();
-                status = "Нажмите на сохранённую дорогу";
+                status = "Нажмите на дорогу или перекрёсток";
             } else {
-                status = "Режим выбора дороги выключен";
+                status = "Режим выбора выключен";
             }
 
             return true;
@@ -1113,7 +1183,7 @@ public class MapEditorScreen extends Screen {
         if (mouseY >= getButtonY(7)
                 && mouseY <= getButtonY(7) + 21) {
 
-            deleteSelectedRoad();
+            deleteSelectedObject();
             return true;
         }
 
@@ -1240,7 +1310,8 @@ public class MapEditorScreen extends Screen {
         if (button == 1 && isInsideMap(mouseX, mouseY)) {
             if (selectingRoad) {
                 selectedRoadId = -1L;
-                status = "Выбор дороги отменён";
+                selectedIntersection = null;
+                status = "Выбор объекта отменён";
             } else {
                 removeNearestPoint(mouseX, mouseY);
             }

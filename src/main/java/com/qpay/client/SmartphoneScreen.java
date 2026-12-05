@@ -1,3 +1,4 @@
+
 package com.qpay.client;
 
 import com.mojang.blaze3d.platform.NativeImage;
@@ -45,6 +46,7 @@ public class SmartphoneScreen extends Screen {
 
     private boolean mapInitialized;
     private boolean mapDragging;
+    private boolean mapWasDragged;
 
     private double lastMouseX;
     private double lastMouseY;
@@ -55,6 +57,13 @@ public class SmartphoneScreen extends Screen {
     private int mapTop;
     private int mapWidth;
     private int mapHeight;
+
+    private boolean routeMode;
+    private String routeStatus = "";
+
+    private static final int ROUTE_BUTTON_WIDTH = 58;
+    private static final int CLEAR_BUTTON_WIDTH = 48;
+    private static final int MAP_BUTTON_HEIGHT = 14;
 
     private static final String[] NORMAL_APPS = {
             "Карты", "Karwa", "Вод.", "QPay", "Маг."
@@ -200,12 +209,12 @@ public class SmartphoneScreen extends Screen {
             for (int x = 0; x < MAP_TEXTURE_SIZE; x++) {
                 int worldX = (int) Math.floor(
                         mapCenterX
-                                + (x - MAP_TEXTURE_SIZE / 2.0) * mapZoom
+                                + (x + 0.5 - MAP_TEXTURE_SIZE / 2.0) * mapZoom
                 );
 
                 int worldZ = (int) Math.floor(
                         mapCenterZ
-                                + (z - MAP_TEXTURE_SIZE / 2.0) * mapZoom
+                                + (z + 0.5 - MAP_TEXTURE_SIZE / 2.0) * mapZoom
                 );
 
                 BlockPos check = new BlockPos(
@@ -274,6 +283,105 @@ public class SmartphoneScreen extends Screen {
                 * mapHeight / MAP_TEXTURE_SIZE;
     }
 
+    private double mapScreenToWorldX(double screenX) {
+        return mapCenterX
+                + (screenX - (mapLeft + mapWidth / 2.0))
+                * mapZoom * MAP_TEXTURE_SIZE / Math.max(1, mapWidth);
+    }
+
+    private double mapScreenToWorldZ(double screenY) {
+        return mapCenterZ
+                + (screenY - (mapTop + mapHeight / 2.0))
+                * mapZoom * MAP_TEXTURE_SIZE / Math.max(1, mapHeight);
+    }
+
+    private boolean isInsideMap(double mouseX, double mouseY) {
+        return mouseX >= mapLeft
+                && mouseX <= mapLeft + mapWidth
+                && mouseY >= mapTop
+                && mouseY <= mapTop + mapHeight;
+    }
+
+    private int getRouteButtonX() {
+        return mapLeft + 4;
+    }
+
+    private int getClearButtonX() {
+        return getRouteButtonX() + ROUTE_BUTTON_WIDTH + 4;
+    }
+
+    private int getMapButtonY() {
+        return mapTop + 4;
+    }
+
+    private boolean isInsideRouteButton(double mouseX, double mouseY) {
+        return mouseX >= getRouteButtonX()
+                && mouseX <= getRouteButtonX() + ROUTE_BUTTON_WIDTH
+                && mouseY >= getMapButtonY()
+                && mouseY <= getMapButtonY() + MAP_BUTTON_HEIGHT;
+    }
+
+    private boolean isInsideClearButton(double mouseX, double mouseY) {
+        return mouseX >= getClearButtonX()
+                && mouseX <= getClearButtonX() + CLEAR_BUTTON_WIDTH
+                && mouseY >= getMapButtonY()
+                && mouseY <= getMapButtonY() + MAP_BUTTON_HEIGHT;
+    }
+
+    private void clearRoute() {
+        routeMode = false;
+
+        QMapsNavigation.clearRoute();
+
+        routeStatus = "Маршрут сброшен";
+    }
+
+    private void beginRouteMode() {
+        routeMode = !routeMode;
+
+        if (routeMode) {
+            routeStatus = "Выберите пункт назначения";
+        } else {
+            routeStatus = "Режим выбора выключен";
+        }
+    }
+
+    private void selectRoutePoint(double mouseX, double mouseY) {
+        Minecraft minecraft = Minecraft.getInstance();
+
+        if (minecraft.level == null
+                || minecraft.level.dimension() != Level.OVERWORLD) {
+            routeStatus = "Маршруты доступны только в Верхнем мире";
+            return;
+        }
+
+        if (minecraft.player == null) {
+            routeStatus = "Игрок не найден";
+            return;
+        }
+
+        double worldX = mapScreenToWorldX(mouseX);
+        double worldZ = mapScreenToWorldZ(mouseY);
+
+        boolean success = QMapsNavigation.startRoute(worldX, worldZ);
+
+        routeMode = false;
+
+        if (!success) {
+            routeStatus = "Маршрут не найден. Проверьте дороги";
+        } else {
+            QMapsRoutePlanner.Route route = QMapsNavigation.getRoute();
+
+            if (route != null) {
+                routeStatus = "Маршрут: "
+                        + Math.round(route.getDistance())
+                        + " блоков";
+            } else {
+                routeStatus = "Маршрут построен";
+            }
+        }
+    }
+
     private void drawMapLine(
             PoseStack poseStack,
             int x1,
@@ -324,7 +432,174 @@ public class SmartphoneScreen extends Screen {
         }
     }
 
-    private void renderPhoneMap(PoseStack poseStack) {
+    private void drawRouteLine(
+            PoseStack poseStack,
+            int x1,
+            int y1,
+            int x2,
+            int y2
+    ) {
+        int dx = Math.abs(x2 - x1);
+        int dy = Math.abs(y2 - y1);
+
+        if (dx > mapWidth * 2 || dy > mapHeight * 2) {
+            return;
+        }
+
+        int sx = x1 < x2 ? 1 : -1;
+        int sy = y1 < y2 ? 1 : -1;
+        int error = dx - dy;
+
+        while (true) {
+            if (x1 >= mapLeft && x1 < mapLeft + mapWidth
+                    && y1 >= mapTop && y1 < mapTop + mapHeight) {
+                fill(
+                        poseStack,
+                        x1 - 2,
+                        y1 - 2,
+                        x1 + 3,
+                        y1 + 3,
+                        0xFF101010
+                );
+
+                fill(
+                        poseStack,
+                        x1 - 1,
+                        y1 - 1,
+                        x1 + 2,
+                        y1 + 2,
+                        0xFF31E9F4
+                );
+            }
+
+            if (x1 == x2 && y1 == y2) {
+                break;
+            }
+
+            int doubledError = 2 * error;
+
+            if (doubledError > -dy) {
+                error -= dy;
+                x1 += sx;
+            }
+
+            if (doubledError < dx) {
+                error += dx;
+                y1 += sy;
+            }
+        }
+    }
+
+    private void drawRoute(PoseStack poseStack) {
+        if (!QMapsNavigation.hasRoute()) {
+            return;
+        }
+
+        QMapsRoutePlanner.Route route = QMapsNavigation.getRoute();
+
+        if (route == null) {
+            return;
+        }
+
+        List<QMapsRoutePlanner.RoutePoint> points =
+                route.getPoints();
+
+        for (int i = 1; i < points.size(); i++) {
+            QMapsRoutePlanner.RoutePoint first = points.get(i - 1);
+            QMapsRoutePlanner.RoutePoint second = points.get(i);
+
+            drawRouteLine(
+                    poseStack,
+                    (int) mapWorldToScreenX(first.getX()),
+                    (int) mapWorldToScreenZ(first.getZ()),
+                    (int) mapWorldToScreenX(second.getX()),
+                    (int) mapWorldToScreenZ(second.getZ())
+            );
+        }
+
+        QMapsRoutePlanner.RoutePoint destination =
+                points.get(points.size() - 1);
+
+        int destinationX = (int) mapWorldToScreenX(
+                destination.getX()
+        );
+
+        int destinationY = (int) mapWorldToScreenZ(
+                destination.getZ()
+        );
+
+        fill(
+                poseStack,
+                destinationX - 4,
+                destinationY - 4,
+                destinationX + 5,
+                destinationY + 5,
+                0xFFFF5A5A
+        );
+    }
+
+    private void drawMapControls(
+            PoseStack poseStack,
+            int mouseX,
+            int mouseY
+    ) {
+        int buttonY = getMapButtonY();
+
+        boolean routeHovered =
+                mouseX >= getRouteButtonX()
+                        && mouseX <= getRouteButtonX() + ROUTE_BUTTON_WIDTH
+                        && mouseY >= buttonY
+                        && mouseY <= buttonY + MAP_BUTTON_HEIGHT;
+
+        boolean clearHovered =
+                mouseX >= getClearButtonX()
+                        && mouseX <= getClearButtonX() + CLEAR_BUTTON_WIDTH
+                        && mouseY >= buttonY
+                        && mouseY <= buttonY + MAP_BUTTON_HEIGHT;
+
+        fill(
+                poseStack,
+                getRouteButtonX(),
+                buttonY,
+                getRouteButtonX() + ROUTE_BUTTON_WIDTH,
+                buttonY + MAP_BUTTON_HEIGHT,
+                routeMode ? 0xFF287B55
+                        : routeHovered ? 0xFF626A75 : 0xFF30343B
+        );
+
+        drawCenteredString(
+                poseStack,
+                font,
+                routeMode ? "Выбор..." : "Маршрут",
+                getRouteButtonX() + ROUTE_BUTTON_WIDTH / 2,
+                buttonY + 3,
+                0xFFFFFFFF
+        );
+
+        fill(
+                poseStack,
+                getClearButtonX(),
+                buttonY,
+                getClearButtonX() + CLEAR_BUTTON_WIDTH,
+                buttonY + MAP_BUTTON_HEIGHT,
+                clearHovered ? 0xFF626A75 : 0xFF30343B
+        );
+
+        drawCenteredString(
+                poseStack,
+                font,
+                "Сброс",
+                getClearButtonX() + CLEAR_BUTTON_WIDTH / 2,
+                buttonY + 3,
+                0xFFFFFFFF
+        );
+    }
+
+    private void renderPhoneMap(
+            PoseStack poseStack,
+            int mouseX,
+            int mouseY
+    ) {
         fill(
                 poseStack,
                 mapLeft - 1,
@@ -367,7 +642,6 @@ public class SmartphoneScreen extends Screen {
             return;
         }
 
-        // Сохранённые дороги.
         for (ClientQMapsData.RoadView road :
                 ClientQMapsData.getRoads()) {
 
@@ -379,19 +653,20 @@ public class SmartphoneScreen extends Screen {
 
                 drawMapLine(
                         poseStack,
-                        (int) mapWorldToScreenX(first.getX()),
-                        (int) mapWorldToScreenZ(first.getZ()),
-                        (int) mapWorldToScreenX(second.getX()),
-                        (int) mapWorldToScreenZ(second.getZ()),
+                        (int) mapWorldToScreenX(first.getX() + 0.5),
+                        (int) mapWorldToScreenZ(first.getZ() + 0.5),
+                        (int) mapWorldToScreenX(second.getX() + 0.5),
+                        (int) mapWorldToScreenZ(second.getZ() + 0.5),
                         0xFFFFD34D
                 );
             }
         }
 
-        // Перекрёстки.
+        drawRoute(poseStack);
+
         for (BlockPos point : ClientQMapsData.getIntersections()) {
-            int x = (int) mapWorldToScreenX(point.getX());
-            int y = (int) mapWorldToScreenZ(point.getZ());
+            int x = (int) mapWorldToScreenX(point.getX() + 0.5);
+            int y = (int) mapWorldToScreenZ(point.getZ() + 0.5);
 
             if (x >= mapLeft && x <= mapLeft + mapWidth
                     && y >= mapTop && y <= mapTop + mapHeight) {
@@ -406,7 +681,6 @@ public class SmartphoneScreen extends Screen {
             }
         }
 
-        // Положение игрока.
         if (minecraft.player != null) {
             int playerX = (int) mapWorldToScreenX(
                     minecraft.player.getX()
@@ -444,18 +718,31 @@ public class SmartphoneScreen extends Screen {
                 font,
                 "Дорог: " + ClientQMapsData.getRoads().size(),
                 mapLeft + 3,
-                mapTop + 3,
+                mapTop + 22,
                 0xFFFFFFFF
         );
 
-        drawString(
-                poseStack,
-                font,
-                "Масштаб: " + String.format("%.1f", mapZoom),
-                mapLeft + 3,
-                mapTop + mapHeight - 10,
-                0xFFFFFFFF
-        );
+        if (!routeStatus.isEmpty()) {
+            drawString(
+                    poseStack,
+                    font,
+                    routeStatus,
+                    mapLeft + 3,
+                    mapTop + mapHeight - 10,
+                    0xFFFFFFFF
+            );
+        } else {
+            drawString(
+                    poseStack,
+                    font,
+                    "Масштаб: " + String.format("%.1f", mapZoom),
+                    mapLeft + 3,
+                    mapTop + mapHeight - 10,
+                    0xFFFFFFFF
+            );
+        }
+
+        drawMapControls(poseStack, mouseX, mouseY);
     }
 
     @Override
@@ -617,7 +904,7 @@ public class SmartphoneScreen extends Screen {
         if (openedApp == null) {
             renderHomeScreen(poseStack, mouseX, mouseY);
         } else {
-            renderOpenedApp(poseStack);
+            renderOpenedApp(poseStack, mouseX, mouseY);
         }
 
         if (!notification.isEmpty()) {
@@ -721,7 +1008,11 @@ public class SmartphoneScreen extends Screen {
         }
     }
 
-    private void renderOpenedApp(PoseStack poseStack) {
+    private void renderOpenedApp(
+            PoseStack poseStack,
+            int mouseX,
+            int mouseY
+    ) {
         drawString(
                 poseStack,
                 font,
@@ -741,7 +1032,7 @@ public class SmartphoneScreen extends Screen {
         );
 
         if (openedApp.equals("Карты")) {
-            renderPhoneMap(poseStack);
+            renderPhoneMap(poseStack, mouseX, mouseY);
 
         } else if (openedApp.equals("QPay")) {
             int cardColor = creative ? 0xFF9A168F : 0xFFB85A19;
@@ -872,18 +1163,29 @@ public class SmartphoneScreen extends Screen {
                         && mouseY <= screenY + 68) {
                     openedApp = null;
                     notification = "";
+                    routeMode = false;
                     releaseMapTexture();
                     return true;
                 }
 
                 if ("Карты".equals(openedApp)
-                        && mouseX >= mapLeft
-                        && mouseX <= mapLeft + mapWidth
-                        && mouseY >= mapTop
-                        && mouseY <= mapTop + mapHeight) {
+                        && isInsideMap(mouseX, mouseY)) {
+
+                    if (isInsideRouteButton(mouseX, mouseY)) {
+                        beginRouteMode();
+                        return true;
+                    }
+
+                    if (isInsideClearButton(mouseX, mouseY)) {
+                        clearRoute();
+                        return true;
+                    }
+
                     mapDragging = true;
+                    mapWasDragged = false;
                     lastMouseX = mouseX;
                     lastMouseY = mouseY;
+
                     return true;
                 }
 
@@ -941,6 +1243,11 @@ public class SmartphoneScreen extends Screen {
     ) {
         if (button == 0 && mapDragging
                 && "Карты".equals(openedApp)) {
+
+            if (Math.abs(dragX) > 0.01 || Math.abs(dragY) > 0.01) {
+                mapWasDragged = true;
+            }
+
             mapCenterX -= dragX * mapZoom
                     * MAP_TEXTURE_SIZE / Math.max(1, mapWidth);
 
@@ -970,7 +1277,15 @@ public class SmartphoneScreen extends Screen {
             int button
     ) {
         if (button == 0 && mapDragging) {
+            if (!mapWasDragged
+                    && routeMode
+                    && isInsideMap(mouseX, mouseY)) {
+                selectRoutePoint(mouseX, mouseY);
+            }
+
             mapDragging = false;
+            mapWasDragged = false;
+
             return true;
         }
 
@@ -984,10 +1299,7 @@ public class SmartphoneScreen extends Screen {
             double delta
     ) {
         if ("Карты".equals(openedApp)
-                && mouseX >= mapLeft
-                && mouseX <= mapLeft + mapWidth
-                && mouseY >= mapTop
-                && mouseY <= mapTop + mapHeight) {
+                && isInsideMap(mouseX, mouseY)) {
 
             mapZoom *= delta > 0 ? 0.8 : 1.25;
             mapZoom = Math.max(0.5, Math.min(32.0, mapZoom));
