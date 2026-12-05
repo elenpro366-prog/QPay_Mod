@@ -200,7 +200,9 @@ public class QPayNetwork {
      * Синхронизирует заказы Karwa со всеми игроками
      * в Верхнем мире.
      *
-     * Новые заказы отправляются первыми.
+     * Все ожидающие заказы отправляются водителям.
+     * Собственный заказ игрока не показывается ему
+     * в списке доступных заказов.
      */
     public static void syncKarwa(ServerPlayer sourcePlayer) {
         if (sourcePlayer == null
@@ -223,25 +225,32 @@ public class QPayNetwork {
                     new LinkedHashMap<>();
 
             List<KarwaOrder> waitingOrders =
-                    new ArrayList<>(
-                            data.getWaitingOrdersForDriver(
-                                    targetPlayer.getUUID()
-                            )
-                    );
+                    new ArrayList<>(data.getWaitingOrders());
 
-            // Самые новые заказы отображаются первыми.
+            // Новые заказы отображаются первыми.
             waitingOrders.sort(
                     Comparator.comparingLong(KarwaOrder::getId)
                             .reversed()
             );
 
             for (KarwaOrder order : waitingOrders) {
+
+                // Не показываем пассажиру его собственный заказ
+                // в списке заказов для водителей.
+                if (order.getPassengerId().equals(
+                        targetPlayer.getUUID()
+                )) {
+                    continue;
+                }
+
                 visibleOrders.put(order.getId(), order);
             }
 
-            // Личные заказы пассажира или водителя.
+            // Добавляем личные активные заказы пассажира
+            // или водителя.
             for (KarwaOrder order :
                     data.getOrdersForPlayer(targetPlayer.getUUID())) {
+
                 visibleOrders.put(order.getId(), order);
             }
 
