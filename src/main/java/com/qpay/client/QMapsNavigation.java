@@ -13,8 +13,21 @@ public final class QMapsNavigation {
     private static final double DESTINATION_REACHED_DISTANCE = 5.0D;
     private static final double TURN_ANGLE_THRESHOLD = 25.0D;
 
+    private static final int KARWA_ROUTE_RETRY_TICKS = 40;
+
     private static QMapsRoutePlanner.Route activeRoute;
     private static int currentPointIndex;
+
+    /*
+     * Состояние автоматической навигации Karwa.
+     *
+     * pickup — маршрут к пассажиру.
+     * destination — маршрут к точке высадки.
+     */
+    private static long karwaOrderId = -1L;
+    private static String karwaRoutePhase = "";
+    private static boolean karwaRouteFinished;
+    private static int karwaRouteRetryTicks;
 
     private QMapsNavigation() {
     }
@@ -63,6 +76,133 @@ public final class QMapsNavigation {
 
     public static int getCurrentPointIndex() {
         return currentPointIndex;
+    }
+
+    /**
+     * Автоматически управляет маршрутом водителя Karwa.
+     *
+     * ACCEPTED:
+     * строим маршрут от водителя до пассажира.
+     *
+     * PICKUP:
+     * водитель отметил прибытие — строим маршрут до высадки.
+     *
+     * IN_RIDE:
+     * продолжаем навигацию до высадки.
+     *
+     * Если дороги ещё не синхронизированы или маршрут
+     * временно не найден, периодически повторяем попытку.
+     */
+    private static void updateKarwaRoute() {
+        Minecraft minecraft = Minecraft.getInstance();
+
+        if (minecraft.player == null
+                || minecraft.level == null
+                || minecraft.level.dimension() != Level.OVERWORLD) {
+            clearRoute();
+            resetKarwaTracking();
+            return;
+        }
+
+        String playerName = minecraft.player.getGameProfile().getName();
+
+        ClientKarwaData.KarwaOrderView driverOrder = null;
+
+        for (ClientKarwaData.KarwaOrderView order
+                : ClientKarwaData.getOrders()) {
+
+            if (!playerName.equals(order.driverName)) {
+                continue;
+            }
+
+            if ("ACCEPTED".equals(order.status)
+                    || "PICKUP".equals(order.status)
+                    || "IN_RIDE".equals(order.status)) {
+                driverOrder = order;
+                break;
+            }
+        }
+
+        /*
+         * У водителя больше нет активного заказа.
+         * Удаляем маршрут Karwa.
+         */
+        if (driverOrder == null) {
+            if (karwaOrderId != -1L) {
+                clearRoute();
+                resetKarwaTracking();
+            }
+
+            return;
+        }
+
+        String requiredPhase;
+        double destinationX;
+        double destinationZ;
+
+        if ("ACCEPTED".equals(driverOrder.status)) {
+            requiredPhase = "pickup";
+            destinationX = driverOrder.pickupX;
+            destinationZ = driverOrder.pickupZ;
+        } else {
+            requiredPhase = "destination";
+            destinationX = driverOrder.destinationX;
+            destinationZ = driverOrder.destinationZ;
+        }
+
+        /*
+         * Новый заказ или смена этапа поездки.
+         * Например, водитель прибыл к пассажиру
+         * и нажал кнопку «ОТМЕТИТЬ ПРИБЫТИЕ».
+         */
+        boolean newNavigationTarget =
+                karwaOrderId != driverOrder.id
+                        || !karwaRoutePhase.equals(requiredPhase);
+
+        if (newNavigationTarget) {
+            karwaOrderId = driverOrder.id;
+            karwaRoutePhase = requiredPhase;
+            karwaRouteFinished = false;
+            karwaRouteRetryTicks = 0;
+
+            startKarwaRoute(destinationX, destinationZ);
+            return;
+        }
+
+        /*
+         * Не перестраиваем уже построенный маршрут
+         * каждый тик.
+         *
+         * Если маршрут не удалось построить, повторяем
+         * попытку раз в KARWA_ROUTE_RETRY_TICKS.
+         */
+        if (activeRoute == null && !karwaRouteFinished) {
+            karwaRouteRetryTicks++;
+
+            if (karwaRouteRetryTicks >= KARWA_ROUTE_RETRY_TICKS) {
+                karwaRouteRetryTicks = 0;
+
+                startKarwaRoute(destinationX, destinationZ);
+            }
+        }
+    }
+
+    private static void startKarwaRoute(
+            double destinationX,
+            double destinationZ
+    ) {
+        boolean started = startRoute(destinationX, destinationZ);
+
+        if (!started) {
+            karwaRouteRetryTicks = 0;
+        }
+    }
+
+    private static void resetKarwaTracking() {
+        karwaOrderId = -1L;
+        karwaRoutePhase = "";
+        karwaRouteFinished = false;
+        karwaRouteRetryTicks = 0;
     }
 
     /**
@@ -313,8 +453,16 @@ public final class QMapsNavigation {
             return "";
         }
 
+        String targetPrefix = "";
+
+        if ("pickup".equals(karwaRoutePhase)) {
+            targetPrefix = "К пассажиру: ";
+        } else if ("destination".equals(karwaRoutePhase)) {
+            targetPrefix = "К высадке: ";
+        }
+
         if (!hasUpcomingTurn()) {
-            return "Продолжайте до пункта назначения";
+            return targetPrefix + "продолжайте до пункта назначения";
         }
 
         List<QMapsRoutePlanner.RoutePoint> points =
@@ -335,13 +483,20 @@ public final class QMapsNavigation {
         double cross = firstX * secondZ - firstZ * secondX;
 
         if (cross > 0.0D) {
-            return "Поверните направо";
+            return targetPrefix + "поверните направо";
         }
 
-        return "Поверните налево";
+        return targetPrefix + "поверните налево";
     }
 
     public static void clientTick() {
+        /*
+         * Сначала проверяем состояние заказа Karwa.
+         * Это позволяет автоматически включать и переключать
+         * навигацию даже тогда, когда приложение телефона закрыто.
+         */
+        updateKarwaRoute();
+
         if (activeRoute == null) {
             return;
         }
@@ -352,6 +507,7 @@ public final class QMapsNavigation {
                 || minecraft.level == null
                 || minecraft.level.dimension() != Level.OVERWORLD) {
             clearRoute();
+            resetKarwaTracking();
             return;
         }
 
@@ -367,6 +523,15 @@ public final class QMapsNavigation {
         );
 
         if (destinationDistance <= DESTINATION_REACHED_DISTANCE) {
+            /*
+             * Если это маршрут Karwa, запоминаем, что водитель
+             * уже достиг текущей цели. Не строим тот же маршрут
+             * заново до смены этапа поездки.
+             */
+            if (karwaOrderId != -1L) {
+                karwaRouteFinished = true;
+            }
+
             clearRoute();
             return;
         }

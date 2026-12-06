@@ -61,10 +61,12 @@ public class SmartphoneScreen extends Screen {
     private static final int CLEAR_BUTTON_WIDTH = 48;
     private static final int MAP_BUTTON_HEIGHT = 14;
 
+    // Обычный смартфон: водительского приложения здесь больше нет.
     private static final String[] NORMAL_APPS = {
-            "Карты", "Karwa", "Вод.", "QPay", "Маг."
+            "Карты", "Karwa", "QPay", "Маг."
     };
 
+    // Creative Smartphone сохраняет водительское приложение.
     private static final String[] CREATIVE_APPS = {
             "Карты", "Karwa", "Вод.", "QPay", "Маг.", "Ред.", "QPay+"
     };
@@ -723,7 +725,7 @@ public class SmartphoneScreen extends Screen {
             renderPhoneMap(poseStack, mouseX, mouseY);
         } else if ("Karwa".equals(openedApp)) {
             KarwaPhoneApp.render(poseStack, font, screenX, screenY, screenW, screenH, false);
-        } else if ("Вод.".equals(openedApp)) {
+        } else if ("Вод.".equals(openedApp) && creative) {
             KarwaPhoneApp.render(poseStack, font, screenX, screenY, screenW, screenH, true);
         } else if (openedApp.equals("QPay")) {
             int cardColor = creative ? 0xFF9A168F : 0xFFB85A19;
