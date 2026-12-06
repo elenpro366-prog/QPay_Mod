@@ -278,7 +278,7 @@ public final class KarwaPhoneApp {
     private static boolean insideMap(
             double mouseX,
             double mouseY
-    ) {
+                ) {
         return mouseX >= mapX
                 && mouseX <= mapX + mapWidth
                 && mouseY >= mapY
@@ -353,34 +353,35 @@ public final class KarwaPhoneApp {
                 / minecraft.getWindow().getScreenHeight();
     }
 
+    public static boolean handleMouseScroll(
+            double mouseX,
+            double mouseY,
+            double delta
+    ) {
+        if (!appOpen || mapWidth <= 0 || mapHeight <= 0
+                || !insideMap(mouseX, mouseY)) {
+            return false;
+        }
+
+        mapZoom *= delta > 0.0D ? 0.8D : 1.25D;
+        mapZoom = Math.max(0.05D, Math.min(32.0D, mapZoom));
+
+        mapUpdateTicks = 0;
+        updateMapTexture();
+        return true;
+    }
+
     @SubscribeEvent
     public static void onMouseScroll(
             InputEvent.MouseScrollingEvent event
     ) {
-        if (!appOpen || mapWidth <= 0 || mapHeight <= 0) {
-            return;
+        if (handleMouseScroll(
+                getScaledMouseX(),
+                getScaledMouseY(),
+                event.getScrollDelta()
+        )) {
+            event.setCanceled(true);
         }
-
-        double mouseX = getScaledMouseX();
-        double mouseY = getScaledMouseY();
-
-        if (!insideMap(mouseX, mouseY)) {
-            return;
-        }
-
-        mapZoom *= event.getScrollDelta() > 0
-                ? 0.8D
-                : 1.25D;
-
-        mapZoom = Math.max(
-                0.05D,
-                Math.min(32.0D, mapZoom)
-        );
-
-        mapUpdateTicks = 20;
-        updateMapTexture();
-
-        event.setCanceled(true);
     }
 
     private static void selectMapPoint(
@@ -557,7 +558,7 @@ public final class KarwaPhoneApp {
                     "Karwa доступен только в Верхнем мире",
                     0xFFFF7777);
             return;
-        }
+                    }
 
         line(
                 pose, font, x, y,
@@ -837,7 +838,7 @@ public final class KarwaPhoneApp {
                 pose,
                 "Колесо: масштаб • Перетаскивание: обзор",
                 mapX + 3,
-                mapY + 3,
+                                mapY + 3,
                 0xFFFFFFFF
         );
     }
@@ -1117,8 +1118,7 @@ public final class KarwaPhoneApp {
 
             cy += 65;
         }
-
-        if (shown == 0) {
+                if (shown == 0) {
             line(
                     pose, font, x, cy,
                     "Пока нет доступных заказов",
@@ -1397,8 +1397,7 @@ public final class KarwaPhoneApp {
 
                 notice = "Номер отправлен";
             }
-
-            plateFocus = false;
+                        plateFocus = false;
             return true;
         }
 

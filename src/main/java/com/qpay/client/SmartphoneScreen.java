@@ -318,7 +318,7 @@ public class SmartphoneScreen extends Screen {
 
     private void drawMapLine(
             PoseStack poseStack, int x1, int y1, int x2, int y2, int color
-    ) {
+                ) {
         int dx = Math.abs(x2 - x1);
         int dy = Math.abs(y2 - y1);
         if (dx > mapWidth * 2 || dy > mapHeight * 2) return;
@@ -638,7 +638,7 @@ public class SmartphoneScreen extends Screen {
         drawCenteredString(poseStack, font, getMinecraftTime(),
                 screenX + screenW / 2, screenY + 5, 0xFFFFFFFF);
         drawString(poseStack, font, "QPhone",
-                screenX + 5, screenY + 27, 0xFFFFFFFF);
+                        screenX + 5, screenY + 27, 0xFFFFFFFF);
 
         if (creative) {
             drawString(poseStack, font, "CREATIVE",
@@ -896,6 +896,10 @@ public class SmartphoneScreen extends Screen {
     public boolean mouseScrolled(
             double mouseX, double mouseY, double delta
     ) {
+        if ("Karwa".equals(openedApp) || "Вод.".equals(openedApp)) {
+            return KarwaPhoneApp.handleMouseScroll(mouseX, mouseY, delta);
+        }
+
         if ("Карты".equals(openedApp) && isInsideMap(mouseX, mouseY)) {
             mapZoom *= delta > 0 ? 0.8 : 1.25;
             mapZoom = Math.max(0.05, Math.min(32.0, mapZoom));
